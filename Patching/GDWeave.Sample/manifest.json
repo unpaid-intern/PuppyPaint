@@ -1,0 +1,10 @@
+{
+  "Id": "PurplePuppy.Testing",
+  "AssemblyPath": "PurplePuppy.Testing.dll",
+  "Metadata": {
+    "Name": "HI",
+    "Author": "PurplePuppy",
+    "Version": "0.0.1",
+    "Description": "Hellooo"
+  }
+}
