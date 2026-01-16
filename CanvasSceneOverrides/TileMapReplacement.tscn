@@ -5,6 +5,7 @@
 [ext_resource path="res://mods/PurplePuppy-Testing/CanvasSceneOverrides/mouseIntercept.gd" type="Script" id=3]
 
 [sub_resource type="QuadMesh" id=12]
+size = Vector2( 20, 20 )
 
 [sub_resource type="ViewportTexture" id=13]
 viewport_path = NodePath("Viewport")
@@ -15,19 +16,17 @@ flags_transparent = true
 albedo_texture = SubResource( 13 )
 
 [sub_resource type="BoxShape" id=15]
-margin = 0.001
-extents = Vector3( 10, 0.1, 10 )
+extents = Vector3( 10, 10, 0.05 )
 
 [node name="chalk_canvas" type="Spatial"]
 script = ExtResource( 2 )
 
 [node name="MeshInstance" type="MeshInstance" parent="."]
-transform = Transform( 20, 0, 0, 0, -8.74228e-07, 20, 0, -20, -8.74228e-07, 0, 0.035, 0 )
+transform = Transform( 1, 0, 0, 0, -4.37114e-08, 1, 0, -1, -4.37114e-08, 0, 0.035, 0 )
 mesh = SubResource( 12 )
 material/0 = SubResource( 14 )
 
 [node name="CanvasArea" type="Area" parent="MeshInstance"]
-monitoring = false
 script = ExtResource( 3 )
 
 [node name="CollisionShape" type="CollisionShape" parent="MeshInstance/CanvasArea"]

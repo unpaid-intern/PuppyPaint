@@ -39,10 +39,8 @@ size_flags_vertical = 3
 [node name="ColorPicker" type="ColorPicker" parent="PanelContainer/VBoxContainer/Control"]
 anchor_right = 1.0
 anchor_bottom = 1.0
-margin_left = 13.0
-margin_top = 13.0
-margin_right = -4.0
-margin_bottom = -4.0
+margin_left = 17.0
+margin_top = 17.0
 size_flags_horizontal = 3
 size_flags_vertical = 3
 script = ExtResource( 1 )

@@ -72,13 +72,13 @@ var keybind_config_data = {
 # Maybe show stamps could be togglable if you like, click on one right :3
 
 var Vanilla_Friendly_RGB_Colors = true
-var Improved_Rainbow_Chalk = true
+var Improved_Rainbow_Chalk = false
 var Transparent_Prop_Canvas = true
 var Show_Stamps = true
 
 var config_data = {
 	"Vanilla_Friendly_RGB_Colors" : true,
-	"Improved_Rainbow_Chalk" : true,
+	"Improved_Rainbow_Chalk" : false,
 	"Transparent_Prop_Canvas": true,
 	"Show_Stamps" : true
 }
