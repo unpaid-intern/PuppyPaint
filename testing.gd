@@ -65,7 +65,31 @@ var allow_manual_drawing = true
 var shift_state = false
 var m1_state = false
 var alt_state = false
-var control_state                   
+var control_state = false
+var rmb_state = false
+
+# ---- canvas mouse feed (from DrawManager) ----
+export(bool) var flip_canvas_x := false
+export(bool) var flip_canvas_y := false
+export(int) var canvas_event_timeout_ms := 120 # prevents stale "last canvas" when cursor leaves canvas
+
+
+# NEW: pixel offsets (use -1,-1 to fix the +1,+1 issue)
+export(float) var canvas_px_offset_x := 0
+export(float) var canvas_px_offset_y := 0
+export(int, "floor", "round", "ceil") var canvas_px_quantize := 1 # 0=floor, 1=round, 2=ceil
+# --- camera-look capture / warp guard ---
+export(int) var post_capture_release_lockout_ms := 150 # increase if you still see bridges (100-250 usually fine)
+
+var DrawManager = null
+var _hover_canvas_id := -1
+var _hover_px := Vector2(-1, -1)
+var _hover_blocked := false
+var _hover_m1 := false
+var _last_canvas_event_ms := 0
+
+var _was_mouse_captured := false
+var _lockout_until_ms := 0
 
 func _ready():
 	Mommy.connect("_cycle_pattern", self, "_cycle_pattern")
@@ -76,10 +100,15 @@ func _ready():
 	add_child(_picker)
 	
 	color_picker = _picker.get_node("PanelContainer/VBoxContainer/Control/ColorPicker")
-	
 	color_picker.connect("color_updated", self, "_on_picker_color_updated")
 	
 	add_to_group("Daddy")
+	
+	# wait for DrawManager (raycast) so we can listen to canvas_mouse events
+	while get_tree().get_nodes_in_group("DrawManager").size() == 0:
+		yield(get_tree(), "idle_frame")
+	DrawManager = get_tree().get_nodes_in_group("DrawManager")[0]
+	DrawManager.connect("canvas_mouse", self, "_on_canvas_mouse")
 	
 	while not get_tree().current_scene.get_node_or_null("Viewport/main/entities/player"):
 		yield(get_tree(), "idle_frame")
@@ -117,10 +146,11 @@ func _refresh_all_members() -> void:
 				msg += ", "
 			msg += owners[i]
 		msg += " using EASEL :3"
-		PlayerData._send_notification(msg, 1)
+		if _PlayerData:
+			_PlayerData._send_notification(msg, 1)
 
 	if alt_state and holding_chalk:
-		if not _picker or not _picker.get_node("PanelContainer").is_visible():
+		if not _picker or not _picker.get_node("PanelContainer").visible:
 			show_color_picker()
 	else:
 		hide_color_picker()
@@ -143,7 +173,7 @@ func hide_color_picker() -> void:
 func _on_picker_color_updated(color: Color) -> void:
 	chalk_color_override = color
 	color_selected = true
-	
+
 
 func _input(event):
 	if event is InputEventKey: 
@@ -160,15 +190,25 @@ func _input(event):
 			if not event.pressed:
 				last_grid_pos = null
 
+		if event.button_index == BUTTON_RIGHT:
+			rmb_state = event.pressed
+			# When RMB toggles, kill continuity + invalidate hover so we don't bridge
+			last_grid_pos = null
+			_hover_canvas_id = -1
+			_last_canvas_event_ms = 0
+			# On RMB release, add a small lockout so we ignore the "center-of-screen" sample + warp frame
+			if not rmb_state:
+				_lockout_until_ms = OS.get_ticks_msec() + post_capture_release_lockout_ms
+
+
 func _cycle_pattern():
 	var vanillaCanvasData = []
 	if !(player_node and player_node.busy) && alt_state:
 		_refresh_all_members()
 		return
 		
-		
-	if (player_node and player_node.busy) or !holding_chalk: return
-
+	if (player_node and player_node.busy) or !holding_chalk:
+		return
 		
 	match chalk_dither_pattern:
 		"default":
@@ -187,19 +227,24 @@ func _cycle_pattern():
 			
 func _communicate_pattern_change(reset_override = false): #let em know what they are using so no flying blind. only temporary until ui is made
 	var sparce_check = ""
-	if chalk_dither_low_frequency: sparce_check = "sparce "
+	if chalk_dither_low_frequency:
+		sparce_check = "sparce "
 	if reset_override:
 		if chalk_color_override && !(old_chalk_color_override == chalk_color_override):
 			if chalk_dither_pattern == "default":
-				PlayerData._send_notification("RGB color reset!", 0)
+				if _PlayerData:
+					_PlayerData._send_notification("RGB color reset!", 0)
 			else:
-				PlayerData._send_notification("Using " + chalk_dither_pattern + ", RGB color reset!", 0)
+				if _PlayerData:
+					_PlayerData._send_notification("Using " + chalk_dither_pattern + ", RGB color reset!", 0)
 		elif not chalk_dither_pattern == "default":
-			PlayerData._send_notification("Using " + sparce_check + chalk_dither_pattern + " pattern!", 0)
+			if _PlayerData:
+				_PlayerData._send_notification("Using " + sparce_check + chalk_dither_pattern + " pattern!", 0)
 		chalk_color_override = false
 		old_chalk_color_override = false
 	else:
-		PlayerData._send_notification("Using " + sparce_check + chalk_dither_pattern + " pattern!", 0)
+		if _PlayerData:
+			_PlayerData._send_notification("Using " + sparce_check + chalk_dither_pattern + " pattern!", 0)
 
 
 func get_chalk_color_by_name(name: String) -> Color:
@@ -208,19 +253,76 @@ func get_chalk_color_by_name(name: String) -> Color:
 			var id = pair[1]
 			return color_map.get(id, Color8(0, 0, 0, 0))
 	return Color8(0, 0, 0, 255)
+
+
+# ---- DrawManager signal handler ----
+func _on_canvas_mouse(canvas_id, pixel_xy, m1_down, m2_down, blocked) -> void:
+	_last_canvas_event_ms = OS.get_ticks_msec()
+	_hover_canvas_id = int(canvas_id)
+	_hover_px = _fix_canvas_px(pixel_xy)
+	_hover_m1 = bool(m1_down)
+	_hover_blocked = bool(blocked)
 	
-			
+func _fix_canvas_px(p: Vector2) -> Vector2:
+	var xf := float(p.x) + canvas_px_offset_x
+	var yf := float(p.y) + canvas_px_offset_y
+
+	var x := 0
+	var y := 0
+	match canvas_px_quantize:
+		0:
+			x = int(floor(xf))
+			y = int(floor(yf))
+		2:
+			x = int(ceil(xf))
+			y = int(ceil(yf))
+		_:
+			x = int(round(xf))
+			y = int(round(yf))
+
+	x = clamp(x, 0, 199)
+	y = clamp(y, 0, 199)
+
+	if flip_canvas_x:
+		x = 199 - x
+	if flip_canvas_y:
+		y = 199 - y
+
+	return Vector2(x, y)
+
+
 func _process(delta):
 	if !is_instance_valid(player_node):
 		Mommy.remove_children()
 		set_process(false)  
 		queue_free()
-		return			
+		return
+
+	var now := OS.get_ticks_msec()
+
+	# --- IMPORTANT: mouse capture guard (camera-look) ---
+	# When captured, viewport mouse position is effectively "center", and on release it warps back.
+	# We must clear continuity and briefly lock out painting to avoid a bridge stroke.
+	var captured := (Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED)
+	if captured:
+		_was_mouse_captured = true
+		last_grid_pos = null
+		return
+	if _was_mouse_captured:
+		_was_mouse_captured = false
+		last_grid_pos = null
+		_hover_canvas_id = -1
+		_last_canvas_event_ms = 0
+		_lockout_until_ms = max(_lockout_until_ms, now + post_capture_release_lockout_ms)
+
+	# lockout window after capture ends / RMB release
+	if now < _lockout_until_ms:
+		last_grid_pos = null
+		return
 
 	var chalk_Name_ID_match = null
 	var match_found = false
 	
-		
 	#Sets chalk values without unnecessary reentry (sorry if it looks needlessly complex)
 	for chalk_Name_ID in chalk_Name_ID_array:
 		if player_node.held_item["id"] == chalk_Name_ID[0]:
@@ -252,7 +354,7 @@ func _process(delta):
 		TileMap_node = null
 		last_grid_id = null
 		last_grid_pos = null		
-		chalk_dither_pattern == "default"
+		chalk_dither_pattern = "default"
 		chalk_dither_low_frequency = false
 		allow_manual_drawing = true
 		_using_world_canvas = true
@@ -260,19 +362,38 @@ func _process(delta):
 		
 	if (player_node and player_node.busy):
 		return
+
+	# RMB (extra guard, even if mouse mode doesn't flip for some reason)
+	if rmb_state:
+		last_grid_pos = null
+		return
 	
 	if color_picking:
 		_pick_process()
 		return
 	
+	# timeout stale hover so we don't keep "painting" on a canvas when cursor leaves it
+	if now - _last_canvas_event_ms > canvas_event_timeout_ms:
+		_hover_canvas_id = -1
+
 	if holding_chalk:
-		var grid_id = get_grid(paint_node.global_transform.origin)
-		if grid_id == -1: return
-			
-		if grid_id != last_grid_id:
-			
-			last_grid_id = grid_id
-		_paint_process()
+		# Not aiming at a canvas
+		if _hover_canvas_id == -1:
+			last_grid_pos = null
+			return
+
+		# Something between camera and canvas
+		if _hover_blocked:
+			last_grid_pos = null
+			return
+
+		# Track which canvas we're on
+		if _hover_canvas_id != last_grid_id:
+			last_grid_id = _hover_canvas_id
+			last_grid_pos = null
+
+		_paint_process_canvas(_hover_px, _hover_m1)
+
 
 #Function that gets mouse position and finds associated canvas actor
 func get_grid(mouse_pos):
@@ -295,27 +416,24 @@ func get_grid(mouse_pos):
 func _pick_process():
 	if color_picker.cursor_over():
 		return
-		
-	if m1_state:
-		var grid_diff = Management.replacement_tilemap_nodes[last_grid_id].get_parent().get_parent().global_transform.origin - paint_node.global_transform.origin
-		if grid_diff.length() > Management.replacement_tilemap_nodes[last_grid_id].get_parent().get_parent().canvas_size:
-			color_picker.set_selected_color(chalk_color_override)
-			return
-			
-		var x = int(floor(100 - grid_diff.x * 10))
-		var z = int(floor(100 - grid_diff.z * 10))
-		var new_grid_pos = Vector2(x, z)
-		var colormatch = Management.replacement_tilemap_nodes[last_grid_id].get_rgba_at(new_grid_pos)
-		if colormatch:
-			chalk_color_override = colormatch
-			color_picker.set_selected_color(colormatch)
-		else:
-			pass
-		
-		
-func _paint_process(): # start point for all tilemap changes
 
-	if not m1_state:
+	# must be over a canvas + not blocked
+	if _hover_canvas_id == -1 or _hover_blocked:
+		return
+
+	# only pick when clicking (use DrawManager-fed m1)
+	if !_hover_m1:
+		return
+
+	var pos := Vector2(int(_hover_px.x), int(_hover_px.y))
+	var colormatch = Management.replacement_tilemap_nodes[_hover_canvas_id].get_rgba_at(pos)
+	if colormatch:
+		chalk_color_override = colormatch
+		color_picker.set_selected_color(colormatch)
+
+
+func _paint_process_canvas(new_grid_pos: Vector2, m1_down: bool): # start point for all tilemap changes
+	if not m1_down:
 		last_grid_pos = null
 		return
 
@@ -325,16 +443,8 @@ func _paint_process(): # start point for all tilemap changes
 	elif control_state:
 		size = 1
 		
-	var grid_diff = Management.replacement_tilemap_nodes[last_grid_id].get_parent().get_parent().global_transform.origin - paint_node.global_transform.origin
-	
-	#eraser can still erase off canvas!
-	if grid_diff.length() > Management.replacement_tilemap_nodes[last_grid_id].get_parent().get_parent().canvas_size && chalk_color!= -1:
-		return
-		
-	var x = int(floor(100 - grid_diff.x * 10))
-	var z = int(floor(100 - grid_diff.z * 10))
-	var new_grid_pos = Vector2(x, z)
-		
+	var x := int(new_grid_pos.x)
+	var z := int(new_grid_pos.y)
 	var data := []
 	
 	var final_color
@@ -345,7 +455,6 @@ func _paint_process(): # start point for all tilemap changes
 		final_color = chalk_color_override
 	else:
 		final_color = color_map.get(chalk_color, Color8(0, 0, 0, 0))
-		
 		
 	if last_grid_pos:
 		# Fill gap between last and new
@@ -366,7 +475,6 @@ func _paint_process(): # start point for all tilemap changes
 				data.append([x + dx, z + dz, final_color])
 
 	#apply dithering pattern
-	
 	if chalk_dither_pattern == "grid":
 		data = _apply_grid_pattern(data)
 	elif chalk_dither_pattern == "checkerboard":
@@ -385,6 +493,7 @@ func _paint_process(): # start point for all tilemap changes
 	
 	last_grid_pos = new_grid_pos
 	
+
 # Returns a checkerboard pattern by keeping only alternating cells
 func _apply_checkerboard_pattern(array):
 	var result := []
@@ -405,4 +514,3 @@ func _apply_grid_pattern(array):
 			continue
 		result.append(entry)
 	return result
-

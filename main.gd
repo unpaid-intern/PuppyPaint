@@ -1,8 +1,10 @@
 # Things to do before stamps rework and art mod
 # 
-# Make mouse position like, a signal sent out by each canvas individually with id, pos, m1state parameter, no more paint node reliance!
+# Make mouse position like, a signal sent out by each canvas individually with id, pos, m1state parameter, no more paint node reliance! - done
 #
-# Get rid of the testing script, it’s stupid. Make a new prototype art script that will contain the stuff that’s in there (color picker, pattern brushes)
+# Get rid of the testing script, it’s stupid. Make a new prototype art script that will contain the stuff that’s in there (color picker, pattern brushes) and each 
+#
+# add things to spawn in canvases yknow... like an api is supposed to do haha
 #
 # Find way to orient camera above a canvas.
 #
@@ -25,7 +27,7 @@ onready var _Tester = preload("res://mods/PurplePuppy-Testing/testing.gd").new()
 
 
 # The pathetic compromise:
-onready var COLOR_LEVELS = 64
+onready var COLOR_LEVELS = 128
 # basically this reduces the total colors available down from 
 # 16,777,216 to 262,144
 # just so lower integer ranges can represent all possible values
@@ -72,7 +74,7 @@ var keybind_config_data = {
 # Maybe show stamps could be togglable if you like, click on one right :3
 
 var Vanilla_Friendly_RGB_Colors = true
-var Improved_Rainbow_Chalk = false
+var Improved_Rainbow_Chalk = true
 var Transparent_Prop_Canvas = true
 var Show_Stamps = true
 

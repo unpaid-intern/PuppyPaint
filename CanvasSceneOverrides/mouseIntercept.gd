@@ -14,142 +14,48 @@
 # add chalks chalk names and associated colors
 # make the threads stick around, maybe make that worker pool we were talking about.
 extends Area
-
-signal surface_mouse(pixel_xy, m1_down)
+# this script
+#  - puts this Area on the canvas layer
+#  - converts a world hit position into (0..pixel_w-1, 0..pixel_h-1)
+# DrawManager does the raycast once per frame.
 
 export(int) var canvas_layer_bit := 19
-export(float) var ray_length := 10000.0
-
 export(int) var pixel_w := 200
 export(int) var pixel_h := 200
 export(bool) var flip_v := true
 
-# Print throttling
-export(float) var print_interval_sec := 1.0
-
-# If you can never reach 0/199 at the visible edges, try 0.75..0.90
-# (smaller = easier to hit corners)
-export(float) var mapping_scale := 1.0
-
-# Optional: ignore hits if something is in front of the canvas
-export(bool) var respect_world_blockers := true
-
-var _cam = null
-var _player = null
-
-var _canvas_mask := 0
-var _world_mask := 0x7fffffff
-
-var _last_print_ms := 0
-var _interval_ms := 1000
-
-var _exclude := []
-var _exclude_dirty := true
-
-onready var _cs: CollisionShape = get_node_or_null("CollisionShape")
-onready var _root_canvas = get_parent().get_parent() # MeshInstance -> chalk_canvas
+onready var _cs := get_node_or_null("CollisionShape")
 
 func _ready():
-	set_process(true)
 	monitorable = true
 
+	# Put ONLY on our canvas bit
 	for i in range(20):
 		set_collision_layer_bit(i, false)
 	set_collision_layer_bit(canvas_layer_bit, true)
+
+	# We don't need to detect anything by mask
 	set_collision_mask(0)
 
-	_canvas_mask = 1 << canvas_layer_bit
-	_interval_ms = int(print_interval_sec * 1000.0)
-	if _interval_ms < 100:
-		_interval_ms = 100
-
-	_try_get_cam()
-	_try_get_player()
-	_build_exclude()
-
-func _try_get_cam():
-	_cam = get_viewport().get_camera()
-	if _cam == null:
-		var root := get_tree().current_scene
-		if root:
-			_cam = root.get_node_or_null("Viewport/main/entities/player/Camera")
-
-func _try_get_player():
-	if is_instance_valid(_player):
-		return
-	var root := get_tree().current_scene
-	if root == null:
-		return
-	var p := root.get_node_or_null("Viewport/main/entities/player")
-	if p and is_instance_valid(p):
-		_player = p
-		_exclude_dirty = true
-
-func _build_exclude():
-	_exclude.clear()
-	_exclude.append(self)
-
-	if is_instance_valid(_player):
-		_exclude.append(_player)
-		for n in _player.get_children():
-			if n is CollisionObject:
-				_exclude.append(n)
-
-	_exclude_dirty = false
-
-func _process(_dt):
-	# if your dummyPlug toggles visibility offscreen, this prevents 20 canvases raycasting constantly
-	if !is_visible_in_tree():
-		return
-
-	if _cam == null:
-		_try_get_cam()
-		if _cam == null:
-			return
-
-	if !is_instance_valid(_player):
-		_try_get_player()
-	if _exclude_dirty:
-		_build_exclude()
+func world_to_pixel_info(world_pos: Vector3) -> Dictionary:
+	var canvas_id := _get_canvas_id()
 
 	if _cs == null or _cs.shape == null or !(_cs.shape is BoxShape):
-		return
+		return {
+			"canvas_id": canvas_id,
+			"px": 0, "py": 0,
+			"u": 0.0, "v": 0.0,
+			"local": Vector3.ZERO,
+			"extents": Vector3.ZERO
+		}
 
-	var cam_vp = _cam.get_viewport()
-	if cam_vp == null:
-		cam_vp = get_viewport()
+	var box = _cs.shape
+	var e: Vector3 = box.extents
 
-	# Godot 3.x mouse position
-	var mp = cam_vp.get_mouse_position()
+	# CollisionShape-local space handles offsets/rotations correctly
+	var local_cs: Vector3 = _cs.to_local(world_pos)
 
-	var from = _cam.project_ray_origin(mp)
-	var to = from + _cam.project_ray_normal(mp) * ray_length
-	var space = get_world().direct_space_state
-
-	# Canvas-only hit (areas only)
-	var hit_canvas = space.intersect_ray(from, to, [], _canvas_mask, false, true)
-	if hit_canvas.empty():
-		return
-
-	# Only the hovered canvas instance continues
-	if hit_canvas.collider != self:
-		return
-
-	# Optional world blocker test (bodies only)
-	if respect_world_blockers:
-		var hit_body = space.intersect_ray(from, to, _exclude, _world_mask, true, false)
-		if !hit_body.empty():
-			var d_canvas = from.distance_to(hit_canvas.position)
-			var d_body = from.distance_to(hit_body.position)
-			if d_body + 0.001 < d_canvas:
-				return # blocked: do nothing
-
-	# Map hit point -> local (CollisionShape local)
-	var box := _cs.shape as BoxShape
-	var e := box.extents
-	var local_cs := _cs.to_local(hit_canvas.position)
-
-	# thickness axis = smallest extent; the other two are the plane axes
+	# thickness axis is the smallest extent; other two are the drawable plane
 	var thickness_axis := _min_axis(e)
 	var u_axis := 0
 	var v_axis := 1
@@ -163,10 +69,8 @@ func _process(_dt):
 		u_axis = 0
 		v_axis = 1
 
-	var ex_u := _axis_value(e, u_axis) * mapping_scale
-	var ex_v := _axis_value(e, v_axis) * mapping_scale
-	if ex_u <= 0.00001 or ex_v <= 0.00001:
-		return
+	var ex_u := _axis_value(e, u_axis)
+	var ex_v := _axis_value(e, v_axis)
 
 	var lv_u := _axis_value(local_cs, u_axis)
 	var lv_v := _axis_value(local_cs, v_axis)
@@ -174,38 +78,36 @@ func _process(_dt):
 	var u := (lv_u / (ex_u * 2.0)) + 0.5
 	var v := (lv_v / (ex_v * 2.0)) + 0.5
 
-	u = clamp(u, 0.0, 1.0)
-	v = clamp(v, 0.0, 1.0)
+	var u_cl := clamp(u, 0.0, 1.0)
+	var v_cl := clamp(v, 0.0, 1.0)
 	if flip_v:
-		v = 1.0 - v
+		v_cl = 1.0 - v_cl
 
-	# 0..199
-	var px := int(floor(u * float(pixel_w)))
-	if px >= pixel_w:
-		px = pixel_w - 1
-	var py := int(floor(v * float(pixel_h)))
-	if py >= pixel_h:
-		py = pixel_h - 1
+	var px := int(floor(u_cl * float(pixel_w - 1)))
+	var py := int(floor(v_cl * float(pixel_h - 1)))
 
-	var m1 := Input.is_mouse_button_pressed(BUTTON_LEFT)
-	emit_signal("surface_mouse", Vector2(px, py), m1)
+	return {
+		"canvas_id": canvas_id,
+		"px": px, "py": py,
+		"u": u, "v": v,
+		"local": local_cs,
+		"extents": e
+	}
 
-	_print_throttled(_canvas_label() + " " + str(px) + " " + str(py))
+func _get_canvas_id() -> int:
+	# CanvasArea -> MeshInstance -> chalk_canvas (root)
+	var root := get_parent()
+	if root != null:
+		root = root.get_parent()
 
-func _canvas_label() -> String:
-	# chalk_canvas root has dummyPlug with exported canvas_id
-	if _root_canvas != null:
-		var cid = _root_canvas.get("canvas_id")
-		if typeof(cid) == TYPE_INT:
-			return "canvas=" + str(cid)
-	return "canvas=" + str(get_instance_id())
-
-func _print_throttled(s: String) -> void:
-	var now := OS.get_ticks_msec()
-	if now - _last_print_ms < _interval_ms:
-		return
-	_last_print_ms = now
-	print(s)
+	if root != null:
+		var tm = root.get_node_or_null("Viewport/TileMap")
+		if tm != null:
+			# TileMapReplacement sets canvas_id already
+			var v = tm.get("canvas_id")
+			if typeof(v) == TYPE_INT:
+				return int(v)
+	return -1
 
 func _min_axis(v: Vector3) -> int:
 	if v.x <= v.y and v.x <= v.z:
