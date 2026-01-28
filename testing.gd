@@ -3,6 +3,7 @@ extends Node
 onready var _PlayerData = get_node_or_null("/root/PlayerData")
 onready var Mommy = get_tree().get_nodes_in_group("Mommy")[0]
 onready var Management = get_tree().get_nodes_in_group("CanvasManager")[0]
+onready var ChangeManager = get_tree().get_nodes_in_group("ChangeManager")[0]
 
 var KeybindAPI
 var color_picker
@@ -105,9 +106,9 @@ func _ready():
 	add_to_group("Daddy")
 	
 	# wait for DrawManager (raycast) so we can listen to canvas_mouse events
-	while get_tree().get_nodes_in_group("DrawManager").size() == 0:
+	while get_tree().get_nodes_in_group("CastManager").size() == 0:
 		yield(get_tree(), "idle_frame")
-	DrawManager = get_tree().get_nodes_in_group("DrawManager")[0]
+	DrawManager = get_tree().get_nodes_in_group("CastManager")[0]
 	DrawManager.connect("canvas_mouse", self, "_on_canvas_mouse")
 	
 	while not get_tree().current_scene.get_node_or_null("Viewport/main/entities/player"):
@@ -115,6 +116,9 @@ func _ready():
 		
 	player_node = get_tree().current_scene.get_node_or_null("Viewport/main/entities/player")
 	paint_node = player_node.get_node("paint_node")
+	while ChangeManager == null:
+		yield(get_tree(), "idle_frame")
+		ChangeManager = get_tree().get_nodes_in_group("ChangeManager")[0]
 	_refresh_all_members()
 
 
@@ -426,7 +430,7 @@ func _pick_process():
 		return
 
 	var pos := Vector2(int(_hover_px.x), int(_hover_px.y))
-	var colormatch = Management.replacement_tilemap_nodes[_hover_canvas_id].get_rgba_at(pos)
+	var colormatch = ChangeManager.get_rgba_at(pos, _hover_canvas_id)
 	if colormatch:
 		chalk_color_override = colormatch
 		color_picker.set_selected_color(colormatch)
@@ -487,10 +491,10 @@ func _paint_process_canvas(new_grid_pos: Vector2, m1_down: bool): # start point 
 		final.append([pos, color])
 		
 	if chalk_color == 5:
-		Management.replacement_tilemap_nodes[last_grid_id].set_and_send_rainbow(final)
+		ChangeManager.set_and_send_rainbow(final, last_grid_id)
 	else:
-		Management.replacement_tilemap_nodes[last_grid_id].set_and_send(final)
-	
+		ChangeManager.set_and_send(final, last_grid_id)
+		
 	last_grid_pos = new_grid_pos
 	
 

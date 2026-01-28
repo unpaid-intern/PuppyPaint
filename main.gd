@@ -98,9 +98,11 @@ var has_children = false
 const PREFIX = "PurplePuppy"
 
 const MODULES_LIST = {
-	"CanvasManager": preload("res://mods/PurplePuppy-Testing/canvasManager.gd"), #
-	"RainbowManager": preload("res://mods/PurplePuppy-Testing/rainbowManager.gd"),
-	"DrawManager": preload("res://mods/PurplePuppy-Testing/drawManager.gd") #Gets mouse position relative to each canvas, emulates default chalk behavior
+	"CanvasManager": preload("res://mods/PurplePuppy-Testing/canvasManager.gd"), #canvas spawning and tracking
+	"RainbowManager": preload("res://mods/PurplePuppy-Testing/rainbowManager.gd"), #rainbow chalk :(
+	"DrawManager": preload("res://mods/PurplePuppy-Testing/drawManager.gd"), #emulates default chalk behavior
+	"ChangeManager": preload("res://mods/PurplePuppy-Testing/changeManager.gd"), #keeps track of layers, undo redo, buffers, chalk sending and loading etc
+	"CastManager": preload("res://mods/PurplePuppy-Testing/castManager.gd") #Gets mouse position relative to each canvas, emulates default chalk behavior
 }
 
 var modules = {}
@@ -246,7 +248,7 @@ func _on_game_entered():
 func remove_children():
 	$CanvasManager.remove_children()
 	for child in get_children():
-		if child.name != "CanvasManager" && child.name != "RainbowManager" && child.name != "DrawManager": #practical?
+		if child.name != "CanvasManager" && child.name != "RainbowManager" && child.name != "DrawManager" && child.name != "CastManager" && child.name != "ChangeManager": #practical?
 			child.queue_free()
 	has_children = false
 	
