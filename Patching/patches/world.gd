@@ -13,7 +13,7 @@ const ACTOR_BANK = {
 	
 	
 	"picnic": [preload("res://Scenes/Entities/Props/prop_picnic.tscn"), false, 1], 
-	"canvas": [preload("res://mods/PurplePuppy-Testing/CanvasSceneOverrides/replacement_prop_canvas.tscn"), false, 1], #"canvas": [preload("res://Scenes/Entities/Props/prop_canvas.tscn"), false, 1],
+	"canvas": [preload("res://mods/PurplePuppy-PuppyPaint/CanvasSceneOverrides/replacement_prop_canvas.tscn"), false, 1], #"canvas": [preload("res://Scenes/Entities/Props/prop_canvas.tscn"), false, 1],
 	"bush": [preload("res://Scenes/Entities/Props/prop_bush.tscn"), false, 1], 
 	"rock": [preload("res://Scenes/Entities/Props/prop_rock.tscn"), false, 1], 
 	"fish_trap": [preload("res://Scenes/Entities/Props/prop_fish_trap.tscn"), false, 1], 

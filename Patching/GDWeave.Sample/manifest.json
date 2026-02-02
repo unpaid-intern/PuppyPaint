@@ -1,6 +1,6 @@
 {
-  "Id": "PurplePuppy.Testing",
-  "AssemblyPath": "PurplePuppy.Testing.dll",
+  "Id": "PurplePuppy.PuppyPaint",
+  "AssemblyPath": "PurplePuppy.PuppyPaint.dll",
   "Metadata": {
     "Name": "HI",
     "Author": "PurplePuppy",

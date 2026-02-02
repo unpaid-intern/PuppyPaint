@@ -8,23 +8,35 @@
 #
 # Find way to orient camera above a canvas.
 #
-# Add correlated canvases to the steam network somehow. ie player owns canvas one & canvas two, or large canvas? Make it scalable in case we want to like, idk, idk, idk, allow more than two canvases for mod owners over network.
+# Add correlated canvases to the steam network somehow. ie player owns canvas one & canvas two, or large canvas? Make it scalable in case we want to like, idk, idk, idk, allow more than two canvases for mod owners over network. ..... HELL NO, im not doing that shit - 6 month later me
 #
 # Add more redundant comments lol.
 #
 # if a vanilla player joinz send em like, all the vanilla colors cuz like, the host will only have da modded c ol orz LOL
 #
-# if color is 0 0 0 255 it reverts to regular chalk color???? tf?
+# 6 month later me here, dedicated servers send chalk packets out a second time WTF??? hellll noooo
+#
+# if color is 0 0 0 255 it reverts to regular chalk color???? tf? 
 #
 # Then we either rework stamps, or start on PuppyPaint, stamps will take around 20 hours if not more, art will take hundreds.
 # Need way to fetch if a player is a server hoster, a server mod, a regular game host.
 # Sooo lots of if valid instance
+#
+# ok actually scratch that, this is puppypaint now, and stamps will use it instead of easel, rip easel. ass hole - 6 month later me. 
+# it was only ever separate from puppy paint for toes, who was fussy anyways lmaoooo
 
 extends Node
 
-var KeybindsAPI
-onready var _Tester = preload("res://mods/PurplePuppy-Testing/testing.gd").new()
+var dev_privileges = true #true for trusted people, speeds up releases.
+var editor = true
 
+var KeybindsAPI #ty bb wolf
+
+onready var drawMan = preload("res://mods/PurplePuppy-PuppyPaint/drawManager.gd").new()
+#emulates default chalk behavior
+#but only sometimes
+#its more like a scratch pad
+#this script is a real mess... fix it future me
 
 # The pathetic compromise:
 onready var COLOR_LEVELS = 128
@@ -52,9 +64,11 @@ onready var COLOR_LEVELS = 128
 
 
 var Players
-var editor = false
 var set_config_data = {}
 var set_keybind_config_data = {}
+
+var in_game = null
+var hosted_server = null
 
 signal _cycle_pattern
 signal _color_pick
@@ -63,26 +77,37 @@ signal set_config_settings
 signal game_entered
 signal game_exit
 
-var prefix = "[PurplePuppy-Testing]"
+var prefix = "[PurplePuppy-PuppyPaint]"
 
 var keybind_config_data = {
 	"_color_pick" : 16777240,
-	"_cycle" : 89
+	"_bucket_paste" : 90,
+	"_eraser_select" : 88
 }
 
 # Cool config options i can think of
 # Maybe show stamps could be togglable if you like, click on one right :3
 
-var Vanilla_Friendly_RGB_Colors = true
+var Use_Full_Rgb = true 
+var Host_Friendly = false
 var Improved_Rainbow_Chalk = true
 var Transparent_Prop_Canvas = true
 var Show_Stamps = true
+var Autosave = true
+#var Autosave_Time_Seconds = 100
 
+
+#FIX LATER
 var config_data = {
-	"Vanilla_Friendly_RGB_Colors" : true,
-	"Improved_Rainbow_Chalk" : false,
+	"Use_Full_Rgb" : true,  #will still show full rgb but colors wont be available from your end.
+	"Host_Friendly" : false, 
+#either host sees vanilla colors and you lose the colors upon leaving, 
+#or the full rgb colors will be saved when you leave but host cant see modded colors.
+	"Improved_Rainbow_Chalk" : true,
 	"Transparent_Prop_Canvas": true,
-	"Show_Stamps" : true
+	"Show_Stamps" : true,
+	"Autosave" : true
+	#"Autosave_Time_Seconds" : 100
 }
 
 #SCARY NETWORK STUFF
@@ -90,7 +115,7 @@ var config_data = {
 var lobby_id: int = 0
 var local_steam_id: int
 const MOD_KEY = "has_easel"
-const MOD_VAL = "love is real and its inside of my computer"
+const MOD_VAL = "s ssorry iits hrafs to typpt whit paww s"
 var mod_user_id_array: Array = []
 var has_children = false
 
@@ -98,13 +123,12 @@ var has_children = false
 const PREFIX = "PurplePuppy"
 
 const MODULES_LIST = {
-	"CanvasManager": preload("res://mods/PurplePuppy-Testing/canvasManager.gd"), #canvas spawning and tracking
-	"RainbowManager": preload("res://mods/PurplePuppy-Testing/rainbowManager.gd"), #rainbow chalk :(
-	"DrawManager": preload("res://mods/PurplePuppy-Testing/drawManager.gd"), #emulates default chalk behavior
-	"ChangeManager": preload("res://mods/PurplePuppy-Testing/changeManager.gd"), #keeps track of layers, undo redo, buffers, chalk sending and loading etc
-	"CastManager": preload("res://mods/PurplePuppy-Testing/castManager.gd") #Gets mouse position relative to each canvas, emulates default chalk behavior
+	"CanvasManager": preload("res://mods/PurplePuppy-PuppyPaint/Canvas/canvasManager.gd"), #canvas spawning and tracking
+	"RainbowManager": preload("res://mods/PurplePuppy-PuppyPaint/rainbowManager.gd"), #rainbow chalk :(
+	"ChangeManager": preload("res://mods/PurplePuppy-PuppyPaint/changeManager.gd"), #keeps track of layers, undo redo, buffers, chalk sending and loading etc
+	"CastManager": preload("res://mods/PurplePuppy-PuppyPaint/castManager.gd"),#Gets mouse position relative to each canvas, emulates default chalk behavior
+	"NetworkManager": preload("res://mods/PurplePuppy-PuppyPaint/networkManager.gd") #for network sstuff like... do i send too host? is this a server?
 }
-
 var modules = {}
 
 func _ready():
@@ -129,7 +153,7 @@ func _ready():
 	if KeybindsAPI:
 		var _color_pick = KeybindsAPI.register_keybind({
 			"action_name": "_color_pick", 
-			"title": "EASEL Color Picker", 
+			"title": "PPaint Menu", 
 			"key": keybind_config_data["_color_pick"], 
 		})
 	
@@ -137,15 +161,23 @@ func _ready():
 		KeybindsAPI.connect(_color_pick + "_up", self, "_color_pick_up")
 		
 	
-		var _cycle = KeybindsAPI.register_keybind({
-			"action_name": "_cycle", 
-			"title": "EASEL Dither Toggle", 
-			"key": keybind_config_data["_cycle"], 
+		var _bucket_paste = KeybindsAPI.register_keybind({
+			"action_name": "_bucket_paste", 
+			"title": "PPaint Bucket Tool", 
+			"key": keybind_config_data["_bucket_paste"], 
 		})
 	
-		KeybindsAPI.connect(_cycle, self, "_cycle_pattern")
+		KeybindsAPI.connect(_bucket_paste, self, "_bucket_paste")
 		
-
+	
+		var _eraser_select = KeybindsAPI.register_keybind({
+			"action_name": "_eraser_select", 
+			"title": "PPaint Eraser", 
+			"key": keybind_config_data["_eraser_select"], 
+		})
+	
+		KeybindsAPI.connect(_eraser_select, self, "_eraser_select")
+		
 	local_steam_id = Steam.getSteamID()
 	print("[HAS EASELAPI] local SteamID = ", local_steam_id)
 
@@ -167,8 +199,11 @@ func _process(delta):
 		_on_game_entered()
 		has_children = true
 
-func _cycle_pattern():
-	emit_signal("_cycle_pattern")
+func _bucket_paste():
+	emit_signal("_bucket_paste")
+	
+func _eraser_select():
+	emit_signal("_eraser_select")
 	
 func _color_pick():
 	emit_signal("_color_pick")
@@ -236,19 +271,54 @@ func easel_user_update(steam_id):
 	steam_id = int(steam_id)
 	if steam_id in mod_user_id_array:
 		var name = Steam.getFriendPersonaName(steam_id)
-		PlayerData._send_notification(name + " is using EASEL :3", 1)
+		PlayerData._send_notification(name + " is using EASEL", 1)
 
 func _on_game_entered():
 	print("entered game")
-	_Tester = preload("res://mods/PurplePuppy-Testing/testing.gd").new()
-	add_child(_Tester)
-	has_children = true
-	print("[EASELAPI] Spawned Child")
-		
+	drawMan = preload("res://mods/PurplePuppy-PuppyPaint/drawManager.gd").new() #emulates default chalk behavior
+	add_child(drawMan)
+	in_game = true
+	hosted_server = null
+	validate_host()
+	
+	
+func validate_host(): #for those pesky modded servers.
+	
+	hosted_server = true
+
+	if Network.GAME_MASTER:
+		hosted_server = false
+		print("YOU ARE HOST")
+		return
+
+	var target_id := int(Network.KNOWN_GAME_MASTER)
+	if target_id == 0:
+		print("No known host id")
+		return
+
+	var real_host_found := false
+
+	for actor in get_tree().get_nodes_in_group("actor"):
+		if not is_instance_valid(actor):
+			continue
+		if actor.actor_type != "player":
+			continue
+		if actor.dead_actor:
+			continue
+
+		if int(actor.owner_id) == target_id:
+			real_host_found = true
+			break
+
+	hosted_server = not real_host_found
+
+
 func remove_children():
+	in_game = false
+	hosted_server = null
 	$CanvasManager.remove_children()
 	for child in get_children():
-		if child.name != "CanvasManager" && child.name != "RainbowManager" && child.name != "DrawManager" && child.name != "CastManager" && child.name != "ChangeManager": #practical?
+		if child.name != "CanvasManager" && child.name != "RainbowManager" && child.name != "CastManager" && child.name != "ChangeManager" && child.name != "NetworkManager": #practical? - yes. lets make it longer - 6 month later me
 			child.queue_free()
 	has_children = false
 	
@@ -278,17 +348,17 @@ func _get_config_dir()->String:
 	
 func _get_config_file()->String:
 	var gdweave_dir = _get_gdweave_dir()
-	var config_path = gdweave_dir.plus_file("configs").plus_file("PurplePuppy.Testing.json")
+	var config_path = gdweave_dir.plus_file("configs").plus_file("PurplePuppy.PuppyPaint.json")
 	return config_path
 	
 func _get_keybind_dir()->String:
 	var gdweave_dir = _get_gdweave_dir()
-	var config_path = gdweave_dir.plus_file("mods").plus_file("PurplePuppy-Testing")
+	var config_path = gdweave_dir.plus_file("mods").plus_file("PurplePuppy-PuppyPaint")
 	return config_path
 
 func _get_keybind_config_file()->String:
 	var gdweave_dir = _get_gdweave_dir()
-	var config_path = gdweave_dir.plus_file("mods").plus_file("PurplePuppy-Testing").plus_file("Hotkeys.json")
+	var config_path = gdweave_dir.plus_file("mods").plus_file("PurplePuppy-PuppyPaint").plus_file("Hotkeys.json")
 	return config_path
 
 func save_config(path, data):

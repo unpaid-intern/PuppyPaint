@@ -1,7 +1,7 @@
 [gd_scene load_steps=3 format=2]
 
-[ext_resource path="res://mods/PurplePuppy-Testing/ColorPicker/TempColorPicker.gd" type="Script" id=1]
-[ext_resource path="res://mods/PurplePuppy-Testing/ColorPicker/mousedetect.gd" type="Script" id=2]
+[ext_resource path="res://mods/PurplePuppy-PuppyPaint/ColorPicker/TempColorPicker.gd" type="Script" id=1]
+[ext_resource path="res://mods/PurplePuppy-PuppyPaint/ColorPicker/mousedetect.gd" type="Script" id=2]
 
 [node name="color_picker" type="CanvasLayer"]
 visible = false

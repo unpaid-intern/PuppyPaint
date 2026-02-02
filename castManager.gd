@@ -225,8 +225,6 @@ func _get_mouse_pos_in_camera_viewport(vp) -> Vector2:
 	# Default behavior uses world_viewport and divides by Globals.pixelize_amount
 	if use_vanilla_mouse and _world_viewport != null and is_instance_valid(_world_viewport) and Globals.pixelize_amount != 0:
 		mp = _world_viewport.get_mouse_position() / Globals.pixelize_amount
-		# mp is already in the same space project_ray_* expects in this setup.
-		# Keep it inside bounds (scaled bounds)
 		vp_size = vp_size / Globals.pixelize_amount
 	else:
 		mp = vp.get_mouse_position()
@@ -236,12 +234,10 @@ func _get_mouse_pos_in_camera_viewport(vp) -> Vector2:
 	return mp
 
 func _get_canvas_id(canvas_area, info) -> int:
-	# Best: explicit property on the CanvasArea script
 	var v = canvas_area.get("canvas_id")
 	if v != null:
 		return int(v)
 
-	# Some scripts use different names; harmless to check
 	v = canvas_area.get("id")
 	if v != null:
 		return int(v)
@@ -249,18 +245,14 @@ func _get_canvas_id(canvas_area, info) -> int:
 	if v != null:
 		return int(v)
 
-	# Second-best: what the canvas itself reports in its mapping info (this is what your old version did)
 	if info.has("canvas_id"):
 		return int(info.canvas_id)
 	if info.has("id"):
 		return int(info.id)
 
-	# Last ditch: instance id (what you are seeing now)
 	return int(canvas_area.get_instance_id())
 
 func _get_canvas_pixel_size(canvas_area, info) -> Vector2:
-	# Try to pull a size from the CanvasArea if it has one, otherwise fall back.
-	# (We keep this permissive because mods differ.)
 	if info.has("w") and info.has("h"):
 		return Vector2(float(info.w), float(info.h))
 	if info.has("width") and info.has("height"):
@@ -273,11 +265,9 @@ func _get_canvas_pixel_size(canvas_area, info) -> Vector2:
 	return default_canvas_size
 
 func _get_canvas_box_extents(canvas_area, info) -> Vector3:
-	# Prefer extents from the canvas script if provided
 	if info.has("extents"):
 		return info.extents
 
-	# Otherwise pull extents from a CollisionShape/BoxShape under the Area.
 	var cs = canvas_area.find_node("CollisionShape", true, false)
 	if cs != null and cs.shape != null and cs.shape is BoxShape:
 		return cs.shape.extents

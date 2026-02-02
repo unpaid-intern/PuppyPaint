@@ -71,9 +71,10 @@ func _on_color_changed(color: Color) -> void:
 	emit_signal("color_updated", Color8(selected_r, selected_g, selected_b, selected_a))
 
 func set_selected_color(c) -> void:
-	if !c:
+	if c == null:
 		return
 	color = c
+
 
 #Mouse pos
 func cursor_over():

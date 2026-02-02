@@ -1,7 +1,7 @@
 [gd_scene load_steps=5 format=2]
 
 [ext_resource path="res://Scenes/Entities/Props/prop.gd" type="Script" id=1]
-[ext_resource path="res://mods/PurplePuppy-Testing/CanvasSceneOverrides/TileMapReplacement.tscn" type="PackedScene" id=2]
+[ext_resource path="res://mods/PurplePuppy-PuppyPaint/CanvasSceneOverrides/TileMapReplacement.tscn" type="PackedScene" id=2]
 [ext_resource path="res://Assets/Materials/concrete.tres" type="Material" id=3]
 
 [sub_resource type="PlaneMesh" id=1]

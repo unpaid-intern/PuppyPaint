@@ -1,3 +1,4 @@
+#eva reference duhh
 extends Spatial
 
 onready var notifier = $VisibilityNotifier
@@ -37,6 +38,7 @@ func set_vars(size, id): # only used for the four default canvases around the ma
 
 	var tm = $Viewport/TileMap
 	tm.canvas_id = id
+	tm.canvas_size = canvas_size
 	tm.default_canvas = true
 
 	# Ensure the tilemap registers now that id is valid

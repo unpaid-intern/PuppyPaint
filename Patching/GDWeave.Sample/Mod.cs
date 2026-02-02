@@ -1,7 +1,7 @@
 ﻿﻿using GDWeave;
 using util.LexicalTransformer;
 
-namespace PurplePuppy.Testing;
+namespace PurplePuppy.PuppyPaint;
 
 public class Mod : IMod
 {
@@ -11,7 +11,7 @@ public class Mod : IMod
 
 		/*
 		Template for doing optional patches
-		use: PurplePuppy.Testing.json
+		use: PurplePuppy.PuppyPaint.json
 		with
 
 		{
@@ -73,7 +73,35 @@ public class Mod : IMod
 							.With(
 								"""
 
-								"canvas": [preload("res://mods/PurplePuppy-Testing/CanvasSceneOverrides/replacement_prop_canvas.tscn"), false, 1],
+								"canvas": [preload("res://mods/PurplePuppy-PuppyPaint/CanvasSceneOverrides/replacement_prop_canvas.tscn"), false, 1],
+
+								""",
+								1
+							)
+					)
+					.Build()
+			);
+		mi.RegisterScriptMod(
+				new TransformationRuleScriptModBuilder()
+					.ForMod(mi)
+					.Named("PlayerData Chalk Notiification Patch")
+					.Patching("res://Scenes/Singletons/playerdata.gdc")
+					.AddRule(
+						new TransformationRuleBuilder()
+							.Named("Get rid of annoying drawinng zone notification")
+							.Do(Operation.Append)
+							.Matching(
+								TransformationPatternFactory.CreateGdSnippetPattern(
+									"""
+									func _send_notification(text, type = 0):
+									"""
+								)
+							)
+							.With(
+								"""
+
+								if text == "mouse must be on a drawing zone!":
+									return
 
 								""",
 								1

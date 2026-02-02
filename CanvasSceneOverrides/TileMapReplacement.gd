@@ -1,7 +1,17 @@
+# its almost too convinient how this game lends itself to modding canvases and chalk
+# glad this is what ive been most interested in
+# somehow making this has been harder than stamps... all for a couple people
+# its worth it, of course. its nice when people use something you make. i love you, couple people who will appreciate this
+# ...
+# writing long irrelevant comments is fun
+# maybe ill do it more, its a funny place to do it... gets lonely working on stuff like this
+# webfishing is beautiful in its fragility
+
 extends Node2D
 
 export var width := 200
 export var height := 200
+var canvas_size
 
 var isvisible := true
 
@@ -11,19 +21,17 @@ var ChangeManager
 var image: Image
 var texture: ImageTexture
 
-# These must exist because other code expects them sometimes
 var canvas_id := -1
 var default_canvas := false
 
 var _registered := false
 var _register_attempts := 0
-const _MAX_REGISTER_ATTEMPTS := 120  # safety net
+const _MAX_REGISTER_ATTEMPTS := 120  # safety 
 
 func _ready() -> void:
 	Mommy = get_tree().get_nodes_in_group("Mommy")[0]
 	ChangeManager = get_tree().get_nodes_in_group("ChangeManager")[0]
 
-	# --- Render resources must stay local to this node ---
 	image = Image.new()
 	image.create(width, height, false, Image.FORMAT_RGBA8)
 	image.lock()
@@ -37,21 +45,18 @@ func _ready() -> void:
 	$CanvasSprite.position = Vector2(100, 100)
 	$CanvasSprite.scale = Vector2.ONE
 
-	# --- REQUIRED self-register for DEFAULT canvases (hail-mary block) ---
+	# hail-mary lol. yes, this is the most eloquent solution stfu
 	if get_parent().get_parent().get_parent().name != "CanvasManager":
 		canvas_id = get_parent().get_parent().get_parent().actor_id
 		default_canvas = true
 		var Manager = get_tree().get_nodes_in_group("CanvasManager")[0]
 		Manager.replacement_tilemap_nodes[canvas_id] = self
 
-	# Do NOT early return. We may get canvas_id later via set_vars()
 	call_deferred("_try_register")
 
-	# No per-canvas processing after gutting
 	set_process(false)
 
 
-# Called by external scripts after they assign canvas_id (e.g. set_vars)
 func ensure_registered() -> void:
 	_try_register()
 
@@ -61,7 +66,6 @@ func _try_register() -> void:
 		return
 
 	if canvas_id == -1:
-		# keep trying briefly, in case set_vars comes slightly later
 		if _register_attempts < _MAX_REGISTER_ATTEMPTS:
 			_register_attempts += 1
 			call_deferred("_try_register")
@@ -73,7 +77,6 @@ func _try_register() -> void:
 	_register_attempts = 0
 
 func set_pixel_array(pixels, id = canvas_id) -> void:
-# CanvasManager.apply_load_in_data() calls this
 	ChangeManager.set_pixel_array(pixels, id)
 
 
