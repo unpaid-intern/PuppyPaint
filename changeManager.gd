@@ -435,7 +435,7 @@ func seed_area_surface(area_or_canvas_id: int, border_thickness := 2, broadcast 
 
 
 func _seed_area_surface_now(area_id: int, thick: int, broadcast: bool) -> void:
-	# Whole-area bounds (works for combined spaces; no seam border)
+	# Whole-area bounds
 	var b := _area_bounds(area_id)
 	var min_x := int(b["min_x"])
 	var max_x := int(b["max_x"])
@@ -445,6 +445,7 @@ func _seed_area_surface_now(area_id: int, thick: int, broadcast: bool) -> void:
 	# Ensure layers exist
 	_ensure_area_runtime(area_id)
 
+	# Optional: ensure default local layers exist / cleared (your existing logic can stay)
 	var my_id := int(my_layer_id.get(area_id, 0))
 	var layer_my = _get_layer_area(area_id, my_id)
 	var layer_l1 = _get_layer_area(area_id, 1)
@@ -456,6 +457,15 @@ func _seed_area_surface_now(area_id: int, thick: int, broadcast: bool) -> void:
 		layer_l1["pd_by_canvas"] = {}
 		layer_l1["rgb_by_canvas"] = {}
 
+	# Precompute ints once
+	var FILL_COL8 := SPAWN_FILL
+	var BORDER_COL8 := SPAWN_BORDER
+
+	var fill_van := _best_vanilla_id(FILL_COL8)      # usually 0
+	var border_van := _best_vanilla_id(BORDER_COL8)  # usually 1
+	var fill_mod := pack_color8(FILL_COL8)
+	var border_mod := pack_color8(BORDER_COL8)
+
 	for mem in drawing_areas.get(area_id, []):
 		var cid := int(mem.get("canvas_id", -1))
 		if cid == -1:
@@ -465,18 +475,23 @@ func _seed_area_surface_now(area_id: int, thick: int, broadcast: bool) -> void:
 
 		var center: Vector2 = mem.get("center", mem.get("offset", Vector2.ZERO))
 
-
 		var pd: Dictionary = pixel_data_map[cid]
 		var rgb: Dictionary = rgb_chalk_positions[cid]
 		pd.clear()
 		rgb.clear()
 
+		# local defaults
 		var my_pd := {}
 		var l1_pd := {}
 
-		# Network outgoing pixels (use vanilla ids 0/1 so receiver resolves via color_map)
-		var vanilla_out := []
-		var modded_out := []
+		# --- IMPORTANT: send via the outboxes that _process() drains ---
+		var vbox: Dictionary = vanilla_outbox[cid]
+		var mbox: Dictionary = modded_outbox[cid]
+
+		if broadcast:
+			# If you’re seeding, you usually want to discard older queued sends for this canvas.
+			vbox.clear()
+			mbox.clear()
 
 		for ly in range(CANVAS_H):
 			var ay := int(center.y - CANVAS_HALF.y) + ly
@@ -489,26 +504,30 @@ func _seed_area_surface_now(area_id: int, thick: int, broadcast: bool) -> void:
 				var right := ax > (max_x - thick)
 
 				var is_border := top or bot or left or right
-				var col8 := SPAWN_BORDER if is_border else SPAWN_FILL
-				var col_id := 1 if is_border else 0
-
+				var col8 := BORDER_COL8 if is_border else FILL_COL8
 				var p := Vector2(lx, ly)
 
 				# shared visible base
 				pd[p] = col8
 
-				# local defaults (so overlay + solo are never transparent)
+				# local defaults so overlay never starts transparent
 				my_pd[p] = col8
 				l1_pd[p] = col8
 
-				# network packets
-				vanilla_out.append([p, col_id])
-				modded_out.append([p, col_id])
+				# queue network send (coalesced per pixel)
+				if broadcast:
+					if vanilla_compat:
+						vbox[p] = border_van if is_border else fill_van
+						mbox[p] = border_mod if is_border else fill_mod
+					else:
+						# NOTE: when vanilla_compat=false, _process() sends vanilla_outbox as payload,
+						# so it must contain MODDED ints
+						vbox[p] = border_mod if is_border else fill_mod
 
 		# write local layer defaults
 		if layer_my != null:
 			layer_my["pd_by_canvas"][cid] = my_pd
-			layer_my["rgb_by_canvas"][cid] = {} # no rainbow
+			layer_my["rgb_by_canvas"][cid] = {}
 		if layer_l1 != null:
 			layer_l1["pd_by_canvas"][cid] = l1_pd
 			layer_l1["rgb_by_canvas"][cid] = {}
@@ -517,20 +536,10 @@ func _seed_area_surface_now(area_id: int, thick: int, broadcast: bool) -> void:
 		local_overlay_full[cid] = true
 		_mark_dirty(cid)
 
-		# queue network sends (uses your existing chalk packet functions later)
-		if broadcast:
-			if vanilla_compat:
-				vanilla_pixels_to_send[cid] += vanilla_out
-				modded_pixels_to_send[cid] += modded_out
-			else:
-				vanilla_pixels_to_send[cid] += modded_out
-			_mark_dirty(cid)
-
-	# rebuild composite once (so if local overlay is enabled later, it’s non-transparent)
+	# rebuild composite once (so local overlay is valid if enabled later)
 	_rebuild_local_composite_area(area_id)
 	_mark_full_repaint_area(area_id)
 
-	print("seed applied: area=", area_id)
 
 	
 # ============================================================

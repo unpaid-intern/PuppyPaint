@@ -398,9 +398,8 @@ func _refresh_all_members() -> void:
 			if i > 0:
 				msg += ", "
 			msg += owners[i]
-		msg += " using EASEL :3"
-		if _PlayerData:
-			_PlayerData._send_notification(msg, 1)
+		msg += " using PuppyPaint :3"
+		Network._update_chat(msg, false)
 
 	if alt_state and holding_chalk:
 		if not _picker or not _picker.get_node("PanelContainer").visible:
