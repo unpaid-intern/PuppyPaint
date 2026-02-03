@@ -54,61 +54,9 @@ public class Mod : IMod
 							.Build()
 					);
 		*/
-		mi.RegisterScriptMod(
-				new TransformationRuleScriptModBuilder()
-					.ForMod(mi)
-					.Named("World Prop Canvas Patch")
-					.Patching("res://Scenes/World/world.gdc")
-					.AddRule(
-						new TransformationRuleBuilder()
-							.Named("Use override prop canvas scene")
-							.Do(Operation.ReplaceAll)
-							.Matching(
-								TransformationPatternFactory.CreateGdSnippetPattern(
-									"""
-									"canvas": [preload("res://Scenes/Entities/Props/prop_canvas.tscn"), false, 1],
-									"""
-								)
-							)
-							.With(
-								"""
+/*
+*/
 
-								"canvas": [preload("res://mods/PurplePuppy-PuppyPaint/CanvasSceneOverrides/replacement_prop_canvas.tscn"), false, 1],
-
-								""",
-								1
-							)
-					)
-					.Build()
-			);
-		mi.RegisterScriptMod(
-				new TransformationRuleScriptModBuilder()
-					.ForMod(mi)
-					.Named("PlayerData Chalk Notiification Patch")
-					.Patching("res://Scenes/Singletons/playerdata.gdc")
-					.AddRule(
-						new TransformationRuleBuilder()
-							.Named("Get rid of annoying drawinng zone notification")
-							.Do(Operation.Append)
-							.Matching(
-								TransformationPatternFactory.CreateGdSnippetPattern(
-									"""
-									func _send_notification(text, type = 0):
-									"""
-								)
-							)
-							.With(
-								"""
-
-								if text == "mouse must be on a drawing zone!":
-									return
-
-								""",
-								1
-							)
-					)
-					.Build()
-			);
 		mi.RegisterScriptMod(
 				new TransformationRuleScriptModBuilder()
 					.ForMod(mi)
@@ -209,6 +157,65 @@ public class Mod : IMod
 										queued_pixel_array.append(pd.duplicate(true))
 
 								"""
+							)
+					)
+					.Build()
+			);
+
+		mi.RegisterScriptMod(
+				new TransformationRuleScriptModBuilder()
+					.ForMod(mi)
+					.Named("World Prop Canvas Patch")
+					.Patching("res://Scenes/World/world.gdc")
+					.AddRule(
+						new TransformationRuleBuilder()
+							.Named("Use override prop canvas scene")
+							.Do(Operation.Append)
+							.Matching(
+								TransformationPatternFactory.CreateGdSnippetPattern(
+									"""
+									var BANK_DATA = ACTOR_BANK[actor_type]
+									"""
+								)
+							)
+							.With(
+								"""
+								
+								if actor_type == "canvas":
+									var Mommy = get_tree().get_nodes_in_group("Mommy")[0]
+									BANK_DATA[0] = Mommy.replacement_prop_canvas
+
+								""",
+								1
+							)
+					)
+					.Build()
+			);
+
+		mi.RegisterScriptMod(
+				new TransformationRuleScriptModBuilder()
+					.ForMod(mi)
+					.Named("PlayerData Chalk Notification Patch")
+					.Patching("res://Scenes/Singletons/playerdata.gdc")
+					.AddRule(
+						new TransformationRuleBuilder()
+							.Named("Get rid of annoying drawinng zone notification")
+							.Do(Operation.Append)
+							.Matching(
+								TransformationPatternFactory.CreateGdSnippetPattern(
+									"""
+									func _send_notification(text, type = 0):
+									"""
+								)
+							)
+							.With(
+								"""
+
+								if text == "mouse must be on a drawing zone!":
+									return
+
+								""",
+								1
 							)
 					)
 					.Build()

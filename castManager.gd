@@ -5,26 +5,20 @@ signal chalk_select(chalk_color)
 
 var Mommy
 
-# ---- raycast config ----
-export(int) var canvas_layer_bit := 19     # CanvasArea will live on this bit
+#raycast config
+export(int) var canvas_layer_bit := 19
 export(float) var ray_length := 10000.0
 export(float) var print_interval_sec := 0.25
 export(bool) var debug_print := false
-export(bool) var debug_compact := true   # true = only "canvas=(x,y) id=.. blocked=.."
-export(bool) var plane_snap := true      # turn this off if you want to compare behavior
+export(bool) var debug_compact := true
+export(bool) var plane_snap := true 
 
-# ---- PERFECT PRECISION config ----
-# If true, we ignore CanvasArea's px/py and compute pixel coords from the canvas collision box face.
-# This removes the "3x3 mush" feeling because we do a hard plane hit + hard grid mapping.
 export(bool) var pixel_perfect := true
 
-# Default grid size if CanvasArea doesn't expose one (vanilla canvases are 200x200)
 export(Vector2) var default_canvas_size := Vector2(200, 200)
 
-# Only canvas 0-3 have a size (per your note). Others will not clamp if this is true.
 export(bool) var clamp_only_ids_0_3 := true
 
-# Use the SAME mouse coordinate space the base game uses (world_viewport / pixelize)
 export(bool) var use_vanilla_mouse := true
 
 var _cam = null
@@ -42,13 +36,12 @@ func _ready():
 	add_to_group("CastManager")
 
 	_canvas_mask = 1 << canvas_layer_bit
-	_world_mask = 0x7fffffff # all 20 physics bits in Godot 3.x
+	_world_mask = 0x7fffffff
 	_print_interval_ms = int(print_interval_sec * 1000.0)
 
 	set_process(true)
 
 func _process(_dt):
-	# camera/player may not exist yet
 	if _cam == null or !is_instance_valid(_cam):
 		var now := OS.get_ticks_msec()
 		if now - _last_try_ms > 200:
@@ -63,14 +56,12 @@ func _process(_dt):
 
 	var mp_vp = _get_mouse_pos_in_camera_viewport(vp)
 
-	# Build ray
 	var from = _cam.project_ray_origin(mp_vp)
 	var dir = _cam.project_ray_normal(mp_vp)
 	var to = from + dir * ray_length
 
 	var space = _cam.get_world().direct_space_state
 
-	# 1) Canvas-only hit (areas only, so walls don't stop it)
 	var hit_canvas = space.intersect_ray(from, to, _exclude, _canvas_mask, false, true)
 	if hit_canvas.empty():
 		return
@@ -79,11 +70,9 @@ func _process(_dt):
 	if canvas_area == null or !is_instance_valid(canvas_area):
 		return
 
-	# Must be our CanvasArea script (has mapping method)
 	if !canvas_area.has_method("world_to_pixel_info"):
 		return
 
-	# Build a better exclude list for "world blockers" so the canvas prop doesn't block itself
 	var exclude_world := _exclude.duplicate()
 	exclude_world.append(canvas_area)
 	var p = canvas_area.get_parent()
@@ -93,7 +82,6 @@ func _process(_dt):
 		p = p.get_parent()
 		i += 1
 
-	# 2) World blocker hit (BODIES ONLY) so trigger areas (metal_detect etc) won't block
 	var hit_world = space.intersect_ray(from, to, exclude_world, _world_mask, true, false)
 
 	var d_canvas = from.distance_to(hit_canvas.position)
@@ -107,25 +95,19 @@ func _process(_dt):
 			blocked = true
 			blocker_obj = hit_world.collider
 
-			# IMPORTANT: ignore the canvas prop's own collisions (common ancestor check)
 			if blocker_obj != null and is_instance_valid(blocker_obj):
 				if _shares_close_ancestor(blocker_obj, canvas_area, 10):
 					blocked = false
 					blocker_obj = null
 
-	# Convert to pixels using the canvas itself
 	var info = canvas_area.world_to_pixel_info(hit_canvas.position)
 	if info.empty():
 		return
 
-	# --- IMPORTANT: pick a real canvas id if CanvasArea provides one ---
-	# (this is the piece that broke; previous versions pulled from info.canvas_id)
 	var canvas_id := _get_canvas_id(canvas_area, info)
 
 	var size_px := _get_canvas_pixel_size(canvas_area, info)
 
-	# ---- PERFECT PRECISION PATH ----
-	# Derive a stable local-face intersection point, then map local x/y -> pixel grid deterministically.
 	var px_f := 0.0
 	var py_f := 0.0
 	if pixel_perfect:
@@ -133,21 +115,17 @@ func _process(_dt):
 		if ext3.x <= 0.0 or ext3.y <= 0.0:
 			return
 
-		# Convert the ray into canvas local space
 		var gt = canvas_area.global_transform
 		var inv = gt.affine_inverse()
 
 		var oL = inv.xform(from)
 		var dL = inv.basis.xform(dir)
 
-		# Choose which face to use. Use the same-side face as the physics hit to avoid "wrong face" spikes.
 		var hitL = inv.xform(hit_canvas.position)
 		var side = sign(hitL.z)
 		if side == 0.0:
 			side = 1.0
 
-		# If plane_snap off, still do face-hit math (this is the whole precision trick),
-		# but you can flip it off to compare.
 		var target_z = float(ext3.z) * side
 
 		if abs(dL.z) < 0.00001:
@@ -157,11 +135,8 @@ func _process(_dt):
 		if t <= 0.0:
 			return
 
-		var pL = oL + dL * t  # local-space hit on the canvas face plane
+		var pL = oL + dL * t
 
-		# Map local x/y to UV 0..1
-		# local x in [-ext.x, +ext.x] => u in [0,1]
-		# local y in [-ext.y, +ext.y] => v in [0,1] (flip so top is 0 if your pixel y grows downward)
 		var u = (pL.x / (ext3.x * 2.0)) + 0.5
 		var v = 0.5 - (pL.y / (ext3.y * 2.0))
 
@@ -169,34 +144,27 @@ func _process(_dt):
 		px_f = u * size_px.x
 		py_f = v * size_px.y
 	else:
-		# Fallback to canvas' own mapping if you want to compare behavior
 		if !info.has("px") or !info.has("py"):
 			return
 		px_f = float(info.px)
 		py_f = float(info.py)
 
-	# Clamp / bounds behavior
 	var do_clamp := true
 	if clamp_only_ids_0_3 and !(canvas_id == 0 or canvas_id == 1 or canvas_id == 2 or canvas_id == 3):
 		do_clamp = false
 
 	if do_clamp:
-		# keep inside canvas bounds but preserve subpixel
-		# clamp to (size-ε) so floor() never becomes "size"
 		px_f = clamp(px_f, 0.0, size_px.x - 0.001)
 		py_f = clamp(py_f, 0.0, size_px.y - 0.001)
 
-	# Perfect cell selection: click anywhere in a square => that cell always
 	var px_cell := int(floor(px_f))
 	var py_cell := int(floor(py_f))
 
 	var m1 := Input.is_mouse_button_pressed(BUTTON_LEFT)
 	var m2 := Input.is_mouse_button_pressed(BUTTON_RIGHT)
 
-	# NOTE: pixel_xy is CELL coords (integers in a Vector2) for perfect pixel art feel.
 	emit_signal("canvas_mouse", canvas_id, Vector2(px_cell, py_cell), m1, m2, blocked)
 
-	# Debug print (throttled)
 	if debug_print:
 		_print_throttled(_format_debug(canvas_id, px_cell, py_cell, blocked, blocker_obj))
 
@@ -222,7 +190,6 @@ func _get_mouse_pos_in_camera_viewport(vp) -> Vector2:
 	var vp_size = vp.get_visible_rect().size
 	var mp := Vector2()
 
-	# Default behavior uses world_viewport and divides by Globals.pixelize_amount
 	if use_vanilla_mouse and _world_viewport != null and is_instance_valid(_world_viewport) and Globals.pixelize_amount != 0:
 		mp = _world_viewport.get_mouse_position() / Globals.pixelize_amount
 		vp_size = vp_size / Globals.pixelize_amount

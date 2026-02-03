@@ -18,22 +18,21 @@ var color_selected = false
 var used_array = []
 
 # --- Paint state ---
-var last_grid_pos = null          # LOCAL: last canvas-local pos
+var last_grid_pos = null          # last canvas-local pos
 var _last_area_pos = null         # SHARED(AREA): last area-space pos
 
 # --- DEBUG / test mode ---
 var _debug_local_mode := false          # F1 toggle
 var _debug_layer_cycle_dir := 0
-var _active_area_id := -1              # F4 combined area id (for sanity)
+var _active_area_id := -1              
 var _stroke_active := false
 var _stroke_canvas_id := -1            # last hovered canvas id while stroking
 var _stroke_area_id := -1              # SHARED stroke session area id
 var _force_new_stroke := false
 
-# --- temporary "my strokes only" hold (F6 hold) ---
 var _my_only_hold := false
 
-# --- Active area tracking (NEW) ---
+# --- Active area tracking ---
 var last_drawing_area := -1    
 var active_drawing_area := -1  
 var active_drawing_area_default = false
@@ -69,14 +68,12 @@ var old_chalk_color_override = null
 var chalk_dither_pattern = "default"
 var chalk_dither_low_frequency = false
 
-#event info
 var shift_state = false
 var m1_state = false
 var alt_state = false
 var control_state = false
 var rmb_state = false
 
-# ---- canvas mouse feed (from DrawManager) ----
 export(bool) var flip_canvas_x := false
 export(bool) var flip_canvas_y := false
 export(int) var canvas_event_timeout_ms := 120
@@ -98,12 +95,9 @@ var _lockout_until_ms := 0
 var _f6_area_id := -1
 
 
-# =========================
-# READY / INIT
-# =========================
-
 func _ready():
-	Mommy.connect("_cycle_pattern", self, "_cycle_pattern")
+	Mommy.connect("_bucket_paste", self, "_bucket_paste")
+	Mommy.connect("_eraser_select", self, "_eraser_select")
 	Mommy.connect("_color_pick", self, "show_color_picker")
 	Mommy.connect("_color_pick_up", self, "hide_color_picker")
 
@@ -140,10 +134,6 @@ func _on_canvas_manager_request_send_packet(packet, recipients, channel) -> void
 	var net = get_node_or_null("/root/Network")
 	if net and net.has_method("_send_P2P_Packet"):
 		net._send_P2P_Packet(packet, recipients, channel)
-		_dbg_notify("CanvasManager -> sent packet type=" + str(packet.get("type","?")) +
-			" to=" + str(recipients) + " ch=" + str(channel), 0)
-	else:
-		_dbg_notify("No /root/Network._send_P2P_Packet available to send packets", 1)
 
 func _update_last_area_from_canvas(canvas_id: int, blocked: bool) -> void:
 	if canvas_id == -1:
@@ -155,17 +145,80 @@ func _update_last_area_from_canvas(canvas_id: int, blocked: bool) -> void:
 	last_drawing_area = a
 	active_drawing_area = a
 
-	# always update hover context (even if blocked)
 	if ChangeManager.has_method("set_hover_context"):
 		ChangeManager.set_hover_context(canvas_id, a)
 
 	active_drawing_area_default = _compute_active_default(a, canvas_id)
 
 
+func _get_my_chat_color_html() -> String:
+	var base_col := Color(1, 1, 1, 1)
+
+	if typeof(Globals.cosmetic_data) == TYPE_DICTIONARY and typeof(PlayerData.cosmetics_equipped) == TYPE_DICTIONARY:
+		var idx = PlayerData.cosmetics_equipped.get("primary_color", null)
+		if idx != null and Globals.cosmetic_data.has(idx):
+			var file = Globals.cosmetic_data[idx].get("file", null)
+			if file != null and file.get("main_color") != null:
+				base_col = file.main_color
+
+	var final_col := base_col * Color(0.95, 0.9, 0.9, 1.0)
+	return final_col.to_html()
+
+
+func notify_spawn_canvas():
+	if Mommy.dev_privileges:
+		return
+
+	var color_html := _get_my_chat_color_html()
+	Network._send_message("%u created a drawing area!", color_html, false)
 
 	
+func _eraser_select():
+	var erase_col: Color = color_map.get(-1, Color8(0, 0, 0, 0))
+	if chalk_color_override != erase_col:
+		_PlayerData._send_notification("Eraser Selected", 0)
+	chalk_color_override = erase_col
+	old_chalk_color_override = erase_col
+	color_selected = true
+
+	if color_picker:
+		color_picker.set_selected_color(erase_col)
+
+	
+func _bucket_paste():
+	
+	if control_state or Input.is_key_pressed(KEY_CONTROL):
+		return
+		
+	if _hover_canvas_id == -1 or _hover_blocked:
+		return
+	if player_node and player_node.busy:
+		return
+	if !holding_chalk:
+		return
+
+	if _stroke_active:
+		ChangeManager.stroke_commit_shared(_stroke_canvas_id)
+		_stroke_active = false
+		_stroke_canvas_id = -1
+		last_grid_pos = null
+
+	var fill_v
+	if chalk_color == 5:
+		fill_v = 5
+	elif chalk_color_override != null:
+		fill_v = chalk_color_override
+	else:
+		fill_v = color_map.get(chalk_color, Color8(0, 0, 0, 0))
+
+	var area_pos = ChangeManager.canvas_to_area_pos(_hover_canvas_id, _hover_px)
+
+	ChangeManager.bucket_fill_auto_area(_hover_canvas_id, area_pos, fill_v)
+	# prevent continuity bridging
+	last_grid_pos = null
+	return
+
 func _compute_active_default(area_id: int, canvas_id_hint := -1) -> bool:
-	# Prefer CanvasManager truth if available.
 	if CanvasManager != null and CanvasManager.has_method("is_custom_area"):
 		return !bool(CanvasManager.is_custom_area(area_id))
 
@@ -174,20 +227,14 @@ func _compute_active_default(area_id: int, canvas_id_hint := -1) -> bool:
 
 	return true
 
-# =========================
-# SMALL HELPERS
-# =========================
-
-func _dbg_notify(msg: String, level := 0) -> void:
+func _notify(msg: String, level := 0) -> void:
 	if _PlayerData:
 		_PlayerData._send_notification(msg, level)
 
 func _cm_call(method_name: String, args: Array = []) -> bool:
 	if ChangeManager == null:
-		_dbg_notify("ChangeManager missing for call: " + method_name, 1)
 		return false
 	if !ChangeManager.has_method(method_name):
-		_dbg_notify("ChangeManager missing method: " + method_name, 1)
 		return false
 	ChangeManager.callv(method_name, args)
 	return true
@@ -203,19 +250,15 @@ func _cur_area_id() -> int:
 	if ChangeManager == null or !ChangeManager.has_method("get_area_id"):
 		return 0
 
-	# If we're in a stroke, prefer the stroke's bound area (shared-area strokes)
 	if _stroke_active:
 		if _stroke_area_id != -1:
 			return int(_stroke_area_id)
-		# fallback: derive from the stroke canvas if needed
 		if _stroke_canvas_id != -1:
 			return int(ChangeManager.get_area_id(int(_stroke_canvas_id)))
 
-	# Otherwise, use last hovered drawing area (sticky)
 	if last_drawing_area != -1:
 		return int(last_drawing_area)
 
-	# Final fallback: current hover canvas (non-sticky)
 	if _hover_canvas_id != -1:
 		return int(ChangeManager.get_area_id(int(_hover_canvas_id)))
 
@@ -223,51 +266,62 @@ func _cur_area_id() -> int:
 
 
 func _dbg_get_id_for_actions() -> int:
-	# All undo/redo and area operations should use the AREA id.
-	# ChangeManager can resolve canvas->area too, but area is always correct.
 	return _cur_area_id()
 
 
-func _dbg_dump_area(area_id: int) -> void:
+func _max_slots() -> int:
+	if CanvasManager != null and CanvasManager.get("MAX_CUSTOM_CANVASES") != null:
+		return int(CanvasManager.MAX_CUSTOM_CANVASES)
+	return 2
+
+func _slots_used() -> int:
+	if CanvasManager != null and CanvasManager.has_method("debug_spawn_status"):
+		var st = CanvasManager.debug_spawn_status()
+		if typeof(st) == TYPE_DICTIONARY:
+			var arr = st.get("spawned_canvases", [])
+			if typeof(arr) == TYPE_ARRAY:
+				return int(arr.size())
+	return 0
+
+func _notify_slots(prefix: String, used: int, level: int) -> void:
+	_notify(prefix + " (" + str(used) + "/" + str(_max_slots()) + ")", level)
+
+func _can_undo(area_id: int) -> bool:
 	if ChangeManager == null:
-		return
+		return false
 
-	var lv := false
-	var ls := true
-	if ChangeManager.get("local_view_enabled") != null:
-		lv = bool(ChangeManager.local_view_enabled.get(area_id, false))
-	if ChangeManager.get("local_show_shared") != null:
-		ls = bool(ChangeManager.local_show_shared.get(area_id, true))
+	if _debug_local_mode:
+		if ChangeManager.get("local_undo") == null:
+			return true
+		var s = ChangeManager.local_undo.get(area_id, [])
+		return (s as Array).size() > 0
+	else:
+		if ChangeManager.get("shared_undo_area") != null:
+			var s2 = ChangeManager.shared_undo_area.get(area_id, [])
+			return (s2 as Array).size() > 0
+		if ChangeManager.get("shared_undo") != null:
+			var s3 = ChangeManager.shared_undo.get(area_id, [])
+			return (s3 as Array).size() > 0
+		return true
 
-	var layers_n := -1
-	if ChangeManager.get("local_layers") != null:
-		var layers: Array = ChangeManager.local_layers.get(area_id, [])
-		layers_n = layers.size()
+func _can_redo(area_id: int) -> bool:
+	if ChangeManager == null:
+		return false
 
-	var su := 0
-	var sr := 0
-	var lu := 0
-	var lr := 0
-	if ChangeManager.get("shared_undo_area") != null:
-		su = (ChangeManager.shared_undo_area.get(area_id, []) as Array).size()
-	if ChangeManager.get("shared_redo_area") != null:
-		sr = (ChangeManager.shared_redo_area.get(area_id, []) as Array).size()
-	if ChangeManager.get("local_undo") != null:
-		lu = (ChangeManager.local_undo.get(area_id, []) as Array).size()
-	if ChangeManager.get("local_redo") != null:
-		lr = (ChangeManager.local_redo.get(area_id, []) as Array).size()
+	if _debug_local_mode:
+		if ChangeManager.get("local_redo") == null:
+			return true
+		var s = ChangeManager.local_redo.get(area_id, [])
+		return (s as Array).size() > 0
+	else:
+		if ChangeManager.get("shared_redo_area") != null:
+			var s2 = ChangeManager.shared_redo_area.get(area_id, [])
+			return (s2 as Array).size() > 0
+		if ChangeManager.get("shared_redo") != null:
+			var s3 = ChangeManager.shared_redo.get(area_id, [])
+			return (s3 as Array).size() > 0
+		return true
 
-	_dbg_notify("AREA " + str(area_id) +
-		" | local_view=" + str(lv) +
-		" show_shared=" + str(ls) +
-		" layers=" + str(layers_n) +
-		" | shared U/R=" + str(su) + "/" + str(sr) +
-		" local U/R=" + str(lu) + "/" + str(lr), 0)
-
-
-# =========================
-# CHALK STATE (IMPORTANT)
-# =========================
 
 func _update_chalk_state() -> void:
 	if !is_instance_valid(player_node):
@@ -325,11 +379,6 @@ func _update_chalk_state() -> void:
 			if color_picking:
 				hide_color_picker()
 
-
-# =========================
-# MEMBER PING (unchanged)
-# =========================
-
 func _refresh_all_members() -> void:
 	yield(get_tree().create_timer(3.0), "timeout")
 	var cnt = Steam.getNumLobbyMembers(Mommy.lobby_id)
@@ -353,7 +402,6 @@ func _refresh_all_members() -> void:
 		if _PlayerData:
 			_PlayerData._send_notification(msg, 1)
 
-	# Alt drives picker visibility (also handled in _input)
 	if alt_state and holding_chalk:
 		if not _picker or not _picker.get_node("PanelContainer").visible:
 			show_color_picker()
@@ -361,12 +409,8 @@ func _refresh_all_members() -> void:
 		hide_color_picker()
 
 
-# =========================
-# COLOR PICKER
-# =========================
-
 func show_color_picker() -> void:
-	if _picker && holding_chalk && chalk_color != 5 && chalk_color != -1:
+	if _picker && holding_chalk && chalk_color != 5:
 		color_picking = true
 		var panel = _picker.get_node("PanelContainer")
 		_picker.show()
@@ -385,15 +429,10 @@ func _on_picker_color_updated(color: Color) -> void:
 	color_selected = true
 
 
-# =========================
-# INPUT (TEST KEYS)
-# =========================
 func _input(event):
-	if !CanvasManager.lp:
-		CanvasManager.update_dynamic_nodes()
+	if player_node and player_node.busy:
 		return
-	if CanvasManager.lp.busy:
-		return
+
 	if event is InputEventKey:
 		if event.pressed and !event.echo:
 			# --- modifier tracking ---
@@ -413,219 +452,129 @@ func _input(event):
 			var area_id := _cur_area_id()
 			var id_for_actions := _dbg_get_id_for_actions()
 
-			if event.scancode == KEY_M:
-				# must be hovering a canvas pixel and not blocked
-				if _hover_canvas_id == -1 or _hover_blocked:
-					return
-				if player_node and player_node.busy:
-					return
-				if !holding_chalk:
+
+			if alt and (event.scancode == KEY_9 or event.scancode == KEY_KP_9):
+				if CanvasManager == null:
 					return
 
-				# If a brush stroke is active, commit it before the fill so we don't mix previews
-				if _stroke_active:
-					ChangeManager.stroke_commit_shared(_stroke_canvas_id)
-					_stroke_active = false
-					_stroke_canvas_id = -1
-					last_grid_pos = null
+				var used := _slots_used()
+				if (_max_slots() - used) < 1:
+					_notify_slots("Not enough slots!", used, 1)
+					return
 
-				# Compute the "selected color" exactly like your brush
-				var fill_v
-				if chalk_color == 5:
-					fill_v = 5
-				elif chalk_color_override != null:
-					fill_v = chalk_color_override
-				else:
-					fill_v = color_map.get(chalk_color, Color8(0, 0, 0, 0))
+				var r = CanvasManager.spawn_single_at_mouse()
+				if r is GDScriptFunctionState:
+					r = yield(r, "completed")
 
-				# Convert hover canvas pixel -> area-space pixel so fill can cross combined canvases
-				var area_pos = ChangeManager.canvas_to_area_pos(_hover_canvas_id, _hover_px)
-
-				# Auto chooses local if overlay is ON, else shared
-				ChangeManager.bucket_fill_auto_area(_hover_canvas_id, area_pos, fill_v)
-
-				# prevent continuity bridging
-				last_grid_pos = null
+				var used_after := _slots_used()
+				if typeof(r) == TYPE_DICTIONARY and r.size() > 0:
+					_notify_slots("Spawned drawing space", used_after, 0)
 				return
 
-			# =========================
-			# CanvasManager spawn tests
-			# =========================
+			if alt and (event.scancode == KEY_0 or event.scancode == KEY_KP_0):
+				if CanvasManager == null:
+					return
 
-			# F8: Spawn single at mouse
-			if event.scancode == KEY_H:
-				if CanvasManager:
-					var r = CanvasManager.spawn_single_at_mouse()
-					if r is GDScriptFunctionState:
-						r = yield(r, "completed")
+				var used2 := _slots_used()
+				if (_max_slots() - used2) < 2:
+					_notify_slots("Not enough slots!", used2, 1)
+					return
 
-					if typeof(r) == TYPE_DICTIONARY and r.size() > 0:
-						_dbg_notify("Spawn SINGLE -> canvas_id=" + str(r.get("canvas_id", -1)) +
-							" area_id=" + str(r.get("area_id", -1)) +
-							" center=" + str(r.get("center", Vector3.ZERO)), 0)
-					else:
-						_dbg_notify("Spawn SINGLE failed (see earlier notify)", 1)
-				else:
-					_dbg_notify("CanvasManager missing", 1)
+				var r2 = CanvasManager.spawn_double_horizontal_at_mouse()
+				if r2 is GDScriptFunctionState:
+					r2 = yield(r2, "completed")
+
+				var used_after2 := _slots_used()
+				if typeof(r2) == TYPE_DICTIONARY and r2.size() > 0:
+					_notify_slots("Spawned large drawing space", used_after2, 0)
+				return
+				
+			if ctrl and alt and (event.scancode == KEY_MINUS or event.scancode == KEY_KP_SUBTRACT):
+				if CanvasManager == null:
+					return
+
+				CanvasManager.clear_all_spawned()
+				_notify("Drawing spaces cleared!", 0)
+				return
+			if alt and (event.scancode == KEY_MINUS or event.scancode == KEY_KP_SUBTRACT):
+				if CanvasManager == null:
+					return
+
+				if area_id == -1:
+					return
+
+
+				if !bool(CanvasManager.is_custom_area(int(area_id))):
+					return
+
+				var before := _slots_used()
+				CanvasManager.remove_drawing_space(int(area_id))
+				var after := _slots_used()
+
+				var removed := before - after
+				if removed >= 2:
+					_notify_slots("Removed large drawing space", after, 1)
+				elif removed == 1:
+					_notify_slots("Removed drawing space", after, 1)
+
 				return
 
-			# F9: Spawn DOUBLE HORIZONTAL at mouse
-			if event.scancode == KEY_J:
-				if CanvasManager:
-					var r2 = CanvasManager.spawn_double_horizontal_at_mouse()
-					if r2 is GDScriptFunctionState:
-						r2 = yield(r2, "completed")
-
-					if typeof(r2) == TYPE_DICTIONARY and r2.size() > 0:
-						_dbg_notify("Spawn DOUBLE(H) -> cids=" + str(r2.get("canvas_ids", [])) +
-							" area_id=" + str(r2.get("area_id", -1)) +
-							" center=" + str(r2.get("center", Vector3.ZERO)), 0)
-					else:
-						_dbg_notify("Spawn DOUBLE(H) failed (see earlier notify)", 1)
-				else:
-					_dbg_notify("CanvasManager missing", 1)
-				return
-
-			# F10: Spawn DOUBLE VERTICAL at mouse
-			if event.scancode == KEY_K:
-				if CanvasManager:
-					var r3 = CanvasManager.spawn_double_vertical_at_mouse()
-					if r3 is GDScriptFunctionState:
-						r3 = yield(r3, "completed")
-
-					if typeof(r3) == TYPE_DICTIONARY and r3.size() > 0:
-						_dbg_notify("Spawn DOUBLE(V) -> cids=" + str(r3.get("canvas_ids", [])) +
-							" area_id=" + str(r3.get("area_id", -1)) +
-							" center=" + str(r3.get("center", Vector3.ZERO)), 0)
-					else:
-						_dbg_notify("Spawn DOUBLE(V) failed (see earlier notify)", 1)
-				else:
-					_dbg_notify("CanvasManager missing", 1)
-				return
-
-			# F11: Clear ALL spawned
-			if event.scancode == KEY_L:
-				if CanvasManager:
-					var n = CanvasManager.clear_all_spawned()
-					if n is GDScriptFunctionState:
-						n = yield(n, "completed")
-					_dbg_notify("Cleared spawned canvases: " + str(n), 0)
-				else:
-					_dbg_notify("CanvasManager missing", 1)
-				return
-
-			# (Optional) F12: dump status
-			if event.scancode == KEY_F12:
-				if CanvasManager:
-					var s = CanvasManager.debug_spawn_status()
-					_dbg_notify("CanvasManager status: " + str(s), 0)
-				return
-
-
-			# UNDO/REDO
-			if ctrl and event.scancode == KEY_Z:
-				id_for_actions = _dbg_get_id_for_actions() # <- uses last hovered area
-
-				if _debug_local_mode:
-					if shft:
-						_cm_call("redo_local", [id_for_actions])
-						_dbg_notify("Local REDO area=" + str(id_for_actions), 0)
-					else:
-						_cm_call("undo_local", [id_for_actions])
-						_dbg_notify("Local UNDO area=" + str(id_for_actions), 0)
-				else:
-					if shft:
-						_cm_call("redo_shared", [id_for_actions])
-						_dbg_notify("Shared REDO area=" + str(id_for_actions), 0)
-					else:
-						_cm_call("undo_shared", [id_for_actions])
-						_dbg_notify("Shared UNDO area=" + str(id_for_actions), 0)
-				return
-
-
-
-			# Layer ops (unchanged)
+			var plus_pressed := false
 			if event.scancode == KEY_EQUAL:
-				var new_id := -1
-				if ChangeManager:
-					new_id = int(ChangeManager.local_layer_create(area_id, "Layer"))
-				if new_id != -1:
-					_cm_call("local_layer_set_active", [area_id, new_id])
-				_dbg_notify("Create local layer -> id=" + str(new_id) + " (area_id=" + str(area_id) + ")", 0)
-				return
+				plus_pressed = true
 
-			if event.scancode == KEY_MINUS:
-				var active_id := -1
-				if ChangeManager and ChangeManager.get("local_active_layer") != null:
-					active_id = int(ChangeManager.local_active_layer.get(area_id, -1))
-				_cm_call("local_layer_delete", [area_id, active_id])
-				_dbg_notify("Delete active local layer id=" + str(active_id) + " (area_id=" + str(area_id) + ")", 0)
-				return
-
-			if event.scancode == KEY_BRACKETLEFT or event.scancode == KEY_BRACKETRIGHT:
-				_debug_layer_cycle_dir = -1 if event.scancode == KEY_BRACKETLEFT else 1
-
-				var layers: Array = []
-				if ChangeManager and ChangeManager.get("local_layers") != null:
-					layers = ChangeManager.local_layers.get(area_id, [])
-
-				if layers.empty():
-					_dbg_notify("No local layers to cycle (area_id=" + str(area_id) + ")", 0)
-					_debug_layer_cycle_dir = 0
+			if alt and plus_pressed:
+				if area_id == -1:
 					return
-
-				var cur := -1
-				if ChangeManager and ChangeManager.get("local_active_layer") != null:
-					cur = int(ChangeManager.local_active_layer.get(area_id, -1))
-				if cur == -1:
-					cur = int(layers[-1].get("id", -1))
-
-				var idx := 0
-				for i in range(layers.size()):
-					if int(layers[i].get("id", -1)) == cur:
-						idx = i
-						break
-				idx = (idx + _debug_layer_cycle_dir + layers.size()) % layers.size()
-
-				var next_id := int(layers[idx].get("id", -1))
-				_cm_call("local_layer_set_active", [area_id, next_id])
-
-				_dbg_notify("Active local layer -> id=" + str(next_id) + " name=" + str(layers[idx].get("name","Layer")), 0)
-				_debug_layer_cycle_dir = 0
+				var rr = ChangeManager.publish_my_strokes_to_shared(int(area_id), false)
+				if rr is GDScriptFunctionState:
+					rr = yield(rr, "completed")
+				_notify("Restored your artwork!", 0)
 				return
 
-			if event.scancode == KEY_V:
-				var layers2: Array = []
-				var active_id2 := -1
-				if ChangeManager and ChangeManager.get("local_layers") != null:
-					layers2 = ChangeManager.local_layers.get(area_id, [])
-				if ChangeManager and ChangeManager.get("local_active_layer") != null:
-					active_id2 = int(ChangeManager.local_active_layer.get(area_id, -1))
 
-				for L in layers2:
-					if int(L.get("id",-1)) == active_id2:
-						var curv := bool(L.get("visible", true))
-						_cm_call("local_layer_set_visible", [area_id, active_id2, !curv])
-						_dbg_notify("Layer vis id=" + str(active_id2) + " -> " + ("ON" if !curv else "OFF"), 0)
+
+			if ctrl and event.scancode == KEY_Z:
+				id_for_actions = _dbg_get_id_for_actions()
+
+				if shft:
+					if !_can_redo(int(id_for_actions)):
+						_notify("Nothing left to redo!", 1)
 						return
 
-			# ESC cancel
-			if event.scancode == KEY_ESCAPE:
-				if _stroke_active:
 					if _debug_local_mode:
-						_cm_call("stroke_cancel_local_area", [_stroke_area_id])
-						_dbg_notify("Stroke CANCEL (LOCAL AREA) area_id=" + str(_stroke_area_id), 0)
+						_cm_call("redo_local", [id_for_actions])
 					else:
-						_cm_call_first(["stroke_cancel_shared_area", "stroke_cancel_shared"], [_stroke_area_id])
-						_dbg_notify("Stroke CANCEL (SHARED AREA) area_id=" + str(_stroke_area_id), 0)
+						_cm_call("redo_shared", [id_for_actions])
 
-					_stroke_active = false
-					_stroke_canvas_id = -1
-					_stroke_area_id = -1
-					last_grid_pos = null
-					_last_area_pos = null
+					_notify("Redo", 0)
 				else:
-					_dbg_notify("No active stroke to cancel", 0)
+					if !_can_undo(int(id_for_actions)):
+						_notify("Nothing left to undo!", 1)
+						return
+
+					if _debug_local_mode:
+						_cm_call("undo_local", [id_for_actions])
+					else:
+						_cm_call("undo_shared", [id_for_actions])
+
+					_notify("Undo", 0)
+
+				return
+
+			if ctrl and event.scancode == KEY_Y:
+				id_for_actions = _dbg_get_id_for_actions()
+
+				if !_can_redo(int(id_for_actions)):
+					_notify("Nothing left to redo!", 1)
+					return
+
+				if _debug_local_mode:
+					_cm_call("redo_local", [id_for_actions])
+				else:
+					_cm_call("redo_shared", [id_for_actions])
+
+				_notify("Redo", 0)
 				return
 
 		elif !event.pressed:
@@ -637,16 +586,6 @@ func _input(event):
 				alt_state = false
 				if color_picking:
 					hide_color_picker()
-
-			# F6 release
-			if event.scancode == KEY_F6:
-				_my_only_hold = false
-				if _f6_area_id != -1:
-					_cm_call_first(["my_strokes_solo_end"], [_f6_area_id])
-				else:
-					_cm_call_first(["my_strokes_solo_end"], [_cur_area_id()])
-				_f6_area_id = -1
-				_dbg_notify("F6 release: restored view", 0)
 
 	elif event is InputEventMouseButton:
 		if event.button_index == BUTTON_LEFT:
@@ -671,9 +610,8 @@ func _input(event):
 
 
 
-
 # =========================
-# PATTERN CYCLE (unchanged)
+# PATTERN CYCLE (removed for now)
 # =========================
 
 func _cycle_pattern():
@@ -728,10 +666,6 @@ func get_chalk_color_by_name(name: String) -> Color:
 	return Color8(0, 0, 0, 255)
 
 
-# =========================
-# DRAW MANAGER SIGNAL
-# =========================
-
 func _on_canvas_mouse(canvas_id, pixel_xy, m1_down, m2_down, blocked) -> void:
 	_last_canvas_event_ms = OS.get_ticks_msec()
 	_hover_canvas_id = int(canvas_id)
@@ -740,7 +674,7 @@ func _on_canvas_mouse(canvas_id, pixel_xy, m1_down, m2_down, blocked) -> void:
 
 	var b := bool(blocked)
 
-	# Circle bounds should behave like blocked (ends stroke / prevents drawing)
+
 	if !b and ChangeManager != null and ChangeManager.has_method("canvas_pos_in_circle"):
 		if !ChangeManager.canvas_pos_in_circle(_hover_canvas_id, _hover_px):
 			b = true
@@ -789,9 +723,7 @@ func _fix_canvas_px(p: Vector2) -> Vector2:
 	return Vector2(x, y)
 
 
-# =========================
 # MAIN LOOP
-# =========================
 
 func _process(delta):
 	if !is_instance_valid(player_node):
@@ -833,58 +765,49 @@ func _process(delta):
 	if rmb_state:
 		last_grid_pos = null
 		_last_area_pos = null
-		# If you're holding a stroke and RMB takes over / blocks, end it.
+		# If you're holding a stroke and RMB blocks, end it.
 		if _stroke_active:
 			_end_active_stroke(true)
 		return
 
-	# picker mode
+
 	if color_picking:
 		_pick_process()
 		return
 
-	# stale hover timeout (raycast feed stopped)
 	if now - _last_canvas_event_ms > canvas_event_timeout_ms:
 		_hover_canvas_id = -1
 		_hover_blocked = false
 		_hover_m1 = false
 
-	# Forced reset (your existing behavior)
+
 	if _force_new_stroke:
 		if _stroke_active:
 			_end_active_stroke(true)
-			_dbg_notify("Stroke COMMIT forced-reset", 0)
 		_force_new_stroke = false
 
-	# If stroke active but we lost chalk or released LMB, commit it
+
 	if _stroke_active and (!holding_chalk or !m1_state):
 		_end_active_stroke(true)
 		return
 
-	# ------------------------------------------------------------
-	# NEW: END STROKE when leaving the drawing area OR switching areas
-	# ------------------------------------------------------------
+
 	var hover_ok := (_hover_canvas_id != -1 and !_hover_blocked)
 
 	var hover_area := _get_area_id_for_canvas(_hover_canvas_id) if hover_ok else -1
 
 	if _stroke_active:
-		# 1) If raycast no longer intersects (or blocked) -> end stroke
 		if !hover_ok:
 			_end_active_stroke(true)
-		# 2) If raycast hits a different drawing area -> end stroke
 		elif _stroke_area_lock_id != -1 and hover_area != _stroke_area_lock_id:
 			_end_active_stroke(true)
 
-	# Re-evaluate after possibly ending stroke
 	hover_ok = (_hover_canvas_id != -1 and !_hover_blocked)
 	hover_area = _get_area_id_for_canvas(_hover_canvas_id) if hover_ok else -1
 
-	# Start/continue strokes
 	if holding_chalk:
 		var painting_now = (m1_state and hover_ok and !rmb_state and !color_picking)
 
-		# Start stroke (this will happen on re-entry while still holding LMB)
 		if !_stroke_active and painting_now:
 			_stroke_active = true
 			_stroke_canvas_id = _hover_canvas_id
@@ -895,57 +818,39 @@ func _process(delta):
 			if _debug_local_mode:
 				_stroke_area_id = -1
 				_cm_call("stroke_begin_local", [_stroke_canvas_id])
-				_dbg_notify("Stroke BEGIN (LOCAL) cid=" + str(_stroke_canvas_id) + " area=" + str(_stroke_area_lock_id), 0)
 			else:
 				_stroke_area_id = hover_area
 				_cm_call_first(["stroke_begin_shared_area", "stroke_begin_shared"], [_stroke_area_id])
-				_dbg_notify("Stroke BEGIN (SHARED AREA) area_id=" + str(_stroke_area_id) + " start_cid=" + str(_stroke_canvas_id), 0)
 				
-		# If we are stroking and we leave the drawable region (circle bound counts as blocked),
-		# end the stroke immediately so we don't draw a chord on re-entry.
 		if _stroke_active:
 			if _debug_local_mode:
-				# LOCAL: canvas changes should segment strokes (your existing behavior)
 				if _hover_canvas_id != _stroke_canvas_id or _hover_blocked:
 					_end_active_stroke(true)
 					_force_new_stroke = true
 					return
 			else:
-				# SHARED(AREA): DO NOT end strokes just because canvas_id changes.
-				# Only end if we truly left the drawable region (blocked) or lost hover.
 				if _hover_canvas_id == -1 or _hover_blocked:
 					_end_active_stroke(true)
 					_force_new_stroke = true
 					return
 
-				# optional: keep this updated for debug/logging
 				_stroke_canvas_id = _hover_canvas_id
 
-		# While stroke active
 		if _stroke_active:
-			# LOCAL: segmented by canvas switching (ONLY within same area; area switching is handled above)
 			if _debug_local_mode:
 				if hover_ok and _hover_canvas_id != _stroke_canvas_id:
 					_cm_call("stroke_commit_local", [_stroke_canvas_id])
-					_dbg_notify("Stroke COMMIT (LOCAL) segment end cid=" + str(_stroke_canvas_id), 0)
 
 					_stroke_canvas_id = _hover_canvas_id
 					_cm_call("stroke_begin_local", [_stroke_canvas_id])
-					_dbg_notify("Stroke BEGIN (LOCAL) segment start cid=" + str(_stroke_canvas_id), 0)
 
 					last_grid_pos = null
 					_last_area_pos = null
 
-			# SHARED(AREA): paint while hovering within the locked area
 			if hover_ok and _hover_m1:
 				_paint_process_canvas(_hover_px, true)
 
 
-
-
-# =========================
-# PICK MODE
-# =========================
 func _pick_process():
 	if color_picker.cursor_over():
 		return
@@ -965,7 +870,6 @@ func _pick_process():
 			sample_color = s.get("color", null)
 			is_rgb = bool(s.get("is_rgb", false))
 	else:
-		# fallback (shared-only)
 		var c = ChangeManager.get_rgba_at(pos, _hover_canvas_id)
 		if c != false:
 			sample_color = c
@@ -975,22 +879,12 @@ func _pick_process():
 	if typeof(sample_color) == TYPE_COLOR and sample_color.a == 0:
 		return
 
-	# If you click a rainbow pixel, you probably want the *current tick color*.
-	# (This makes it a normal override color you can paint with.)
 	if is_rgb and ChangeManager != null:
-		# either use the returned rgb_color or just sample_color (they should match)
-		# sample_color = s.get("rgb_color", sample_color)
 		pass
 
 	chalk_color_override = sample_color
 	color_selected = true
 	color_picker.set_selected_color(sample_color)
-
-
-
-# =========================
-# PAINT (LOCAL vs SHARED AREA)
-# =========================
 
 func _paint_process_canvas(new_grid_pos: Vector2, m1_down: bool):
 	if !m1_down:
@@ -1015,9 +909,6 @@ func _paint_process_canvas(new_grid_pos: Vector2, m1_down: bool):
 	else:
 		final_color = color_map.get(chalk_color, Color8(0, 0, 0, 0))
 
-	# =========================
-	# LOCAL MODE (canvas-local pixels)
-	# =========================
 	if _debug_local_mode:
 		if _stroke_canvas_id == -1:
 			return
@@ -1058,10 +949,6 @@ func _paint_process_canvas(new_grid_pos: Vector2, m1_down: bool):
 		_last_area_pos = null
 		return
 
-	# =========================
-	# SHARED MODE (AREA-space pixels)
-	# One stroke can cross multiple canvases seamlessly.
-	# =========================
 	if _stroke_area_id == -1:
 		return
 	if _hover_canvas_id == -1:
@@ -1090,7 +977,6 @@ func _paint_process_canvas(new_grid_pos: Vector2, m1_down: bool):
 			for dz in range(size):
 				data_area.append([Vector2(ix0 + dx, iz0 + dz), final_color])
 
-	# Apply dithers in AREA-space
 	if chalk_dither_pattern == "grid":
 		data_area = _apply_grid_pattern_area(data_area)
 	elif chalk_dither_pattern == "checkerboard":
@@ -1102,6 +988,8 @@ func _paint_process_canvas(new_grid_pos: Vector2, m1_down: bool):
 	last_grid_pos = null
 
 
+
+#stuff below is all thats left of the script at the time toes stole it. 
 func _apply_checkerboard_pattern(array):
 	var result := []
 	for entry in array:
@@ -1121,7 +1009,6 @@ func _apply_grid_pattern(array):
 		result.append(entry)
 	return result
 
-# AREA variants (entries are [Vector2(pos), value])
 func _apply_checkerboard_pattern_area(array):
 	var result := []
 	for entry in array:
@@ -1155,7 +1042,6 @@ func _end_active_stroke(commit := true) -> void:
 	if !_stroke_active:
 		return
 
-	# Commit/cancel based on mode
 	if _debug_local_mode:
 		if commit:
 			_cm_call("stroke_commit_local", [_stroke_canvas_id])
@@ -1167,7 +1053,6 @@ func _end_active_stroke(commit := true) -> void:
 		else:
 			_cm_call_first(["stroke_cancel_shared_area", "stroke_cancel_shared"], [_stroke_area_id])
 
-	# Reset stroke state
 	_stroke_active = false
 	_stroke_canvas_id = -1
 	_stroke_area_id = -1

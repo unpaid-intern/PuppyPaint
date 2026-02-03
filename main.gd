@@ -27,12 +27,14 @@
 
 extends Node
 
-var dev_privileges = true #true for trusted people, speeds up releases.
+var dev_privileges = false #true for trusted people, speeds up releases.
 var editor = true
 
-var KeybindsAPI #ty bb wolf
+var KeybindsAPI #ty bb wolf <3
 
-onready var drawMan = preload("res://mods/PurplePuppy-PuppyPaint/drawManager.gd").new()
+
+const replacement_prop_canvas = preload("res://mods/PurplePuppy-PuppyPaint/CanvasSceneOverrides/replacement_prop_canvas.tscn")
+
 #emulates default chalk behavior
 #but only sometimes
 #its more like a scratch pad
@@ -70,7 +72,8 @@ var set_keybind_config_data = {}
 var in_game = null
 var hosted_server = null
 
-signal _cycle_pattern
+signal _bucket_paste
+signal _eraser_select
 signal _color_pick
 signal _color_pick_up
 signal set_config_settings
@@ -87,10 +90,10 @@ var keybind_config_data = {
 
 # Cool config options i can think of
 # Maybe show stamps could be togglable if you like, click on one right :3
-
+var drawMan
 var Use_Full_Rgb = true 
 var Host_Friendly = false
-var Improved_Rainbow_Chalk = true
+var Improved_Rainbow_Chalk = false
 var Transparent_Prop_Canvas = true
 var Show_Stamps = true
 var Autosave = true
@@ -103,7 +106,7 @@ var config_data = {
 	"Host_Friendly" : false, 
 #either host sees vanilla colors and you lose the colors upon leaving, 
 #or the full rgb colors will be saved when you leave but host cant see modded colors.
-	"Improved_Rainbow_Chalk" : true,
+	"Improved_Rainbow_Chalk" : false,
 	"Transparent_Prop_Canvas": true,
 	"Show_Stamps" : true,
 	"Autosave" : true
@@ -121,13 +124,11 @@ var has_children = false
 
 #Stole module loader from bb wolf because it looked simpler than whatever i was doing and i want to pretend to be competent
 const PREFIX = "PurplePuppy"
-
 const MODULES_LIST = {
 	"CanvasManager": preload("res://mods/PurplePuppy-PuppyPaint/Canvas/canvasManager.gd"), #canvas spawning and tracking
 	"RainbowManager": preload("res://mods/PurplePuppy-PuppyPaint/rainbowManager.gd"), #rainbow chalk :(
 	"ChangeManager": preload("res://mods/PurplePuppy-PuppyPaint/changeManager.gd"), #keeps track of layers, undo redo, buffers, chalk sending and loading etc
-	"CastManager": preload("res://mods/PurplePuppy-PuppyPaint/castManager.gd"),#Gets mouse position relative to each canvas, emulates default chalk behavior
-	"NetworkManager": preload("res://mods/PurplePuppy-PuppyPaint/networkManager.gd") #for network sstuff like... do i send too host? is this a server?
+	"CastManager": preload("res://mods/PurplePuppy-PuppyPaint/castManager.gd") #Gets mouse position relative to each canvas, emulates default chalk behavior
 }
 var modules = {}
 
@@ -148,7 +149,10 @@ func _ready():
 	
 		
 	var keybind_file = _get_keybind_config_file()
-	load_or_create_config(keybind_file)
+	load_or_create_keybind_config(keybind_file)
+	
+	var cfg_file = _get_config_file()
+	load_or_create_main_config(cfg_file)
 		
 	if KeybindsAPI:
 		var _color_pick = KeybindsAPI.register_keybind({
@@ -339,6 +343,12 @@ func _get_gdweave_dir()->String:
 		else:
 			final_directory = game_directory.plus_file("GDWeave")
 		return final_directory
+		
+func _ensure_dir_exists(dir_path: String) -> bool:
+	var dir = Directory.new()
+	if not dir.dir_exists(dir_path):
+		return dir.make_dir_recursive(dir_path) == OK
+	return true
 
 	
 func _get_config_dir()->String:
@@ -368,6 +378,27 @@ func save_config(path, data):
 		file.close()
 	else:
 		print("Failed to write config to " + path)
+		
+func load_or_create_keybind_config(path: String) -> void:
+	var base_dir = path.get_base_dir()
+	if not _ensure_dir_exists(base_dir):
+		print("Could not create keybind directory: ", base_dir)
+		return
+
+	var file = File.new()
+	if file.file_exists(path) and file.open(path, File.READ) == OK:
+		var parsed = JSON.parse(file.get_as_text())
+		file.close()
+
+		if parsed.error == OK and typeof(parsed.result) == TYPE_DICTIONARY:
+			keybind_config_data = keybind_config_data.duplicate()
+			for k in parsed.result.keys():
+				keybind_config_data[k] = parsed.result[k]
+			return
+
+	# fallback: create from defaults
+	keybind_config_data = keybind_config_data.duplicate()
+	save_config(path, keybind_config_data)
 
 func load_or_create_config(path):
 	if not _ensure_config_dir_exists():
@@ -394,21 +425,73 @@ func _ensure_config_dir_exists() -> bool:
 	return true
 
 
-func _on_keybind_changed(action_name: String, title: String, input_event: InputEvent)->void :
+func _on_keybind_changed(action_name: String, title: String, input_event: InputEvent) -> void:
 	if action_name == "":
-		return 
-	
+		return
+
 	if input_event is InputEventKey:
-		var scancode = input_event.scancode
+		var scancode = input_event.scancode  # Godot 3.x
 		print(prefix, "Action Name:", action_name, "Key Scancode:", scancode)
-		
-		
+
 		if keybind_config_data.has(action_name):
 			keybind_config_data[action_name] = scancode
-			
-			var keybind_file = _get_keybind_config_file()
-			save_config(keybind_file, set_keybind_config_data)
+			save_config(_get_keybind_config_file(), keybind_config_data)
 		else:
 			print(prefix, "Action name not found in config: ", action_name)
 	else:
 		print(prefix, "Input event is not a key event.")
+
+#config stuff 
+
+func _apply_config_to_vars() -> void:
+	Use_Full_Rgb = bool(config_data.get("Use_Full_Rgb", true))
+	Host_Friendly = bool(config_data.get("Host_Friendly", false))
+	Improved_Rainbow_Chalk = bool(config_data.get("Improved_Rainbow_Chalk", true))
+	Transparent_Prop_Canvas = bool(config_data.get("Transparent_Prop_Canvas", true))
+	Show_Stamps = bool(config_data.get("Show_Stamps", true))
+	Autosave = bool(config_data.get("Autosave", true))
+
+func _sync_vars_to_config_data() -> void:
+	config_data["Use_Full_Rgb"] = Use_Full_Rgb
+	config_data["Host_Friendly"] = Host_Friendly
+	config_data["Improved_Rainbow_Chalk"] = Improved_Rainbow_Chalk
+	config_data["Transparent_Prop_Canvas"] = Transparent_Prop_Canvas
+	config_data["Show_Stamps"] = Show_Stamps
+	config_data["Autosave"] = Autosave
+
+func load_or_create_main_config(path: String) -> void:
+	if not _ensure_config_dir_exists():
+		print("Could not create config directory")
+		return
+
+	var defaults = config_data.duplicate(true)
+
+	var file = File.new()
+	if file.file_exists(path) and file.open(path, File.READ) == OK:
+		var parsed = JSON.parse(file.get_as_text())
+		file.close()
+
+		if parsed.error == OK and typeof(parsed.result) == TYPE_DICTIONARY:
+			# merge: defaults + file overrides
+			config_data = defaults
+			for k in parsed.result.keys():
+				config_data[k] = parsed.result[k]
+
+			_apply_config_to_vars()
+			return
+
+	config_data = defaults
+	_sync_vars_to_config_data()
+	save_config(path, config_data)
+	_apply_config_to_vars()
+
+func save_main_config() -> void:
+	_sync_vars_to_config_data()
+	save_config(_get_config_file(), config_data)
+
+func set_main_config_and_save(patch: Dictionary) -> void:
+	for k in patch.keys():
+		config_data[k] = patch[k]
+	_apply_config_to_vars()
+	save_config(_get_config_file(), config_data)
+

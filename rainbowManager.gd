@@ -2,7 +2,7 @@ extends Node
 signal rgb_tick_color
 
 const RAINBOW_STEPS := 36
-const STEP_INTERVAL := 0.5
+const STEP_INTERVAL := 3 #changed from 0.5 to reduce lag lol TEMPORARY
 
 var betterRGB = false setget set_better_rgb
 const SMOOTH_FPS := 15.0

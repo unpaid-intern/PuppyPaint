@@ -1,8 +1,10 @@
 extends Node
 class_name ChangeManager
 
-#ill be so honest i didnt a lot of this. my head starts to melt after i add more than 10 arrays and 30 dicts 
-#thank you chatgbt and hopes and dreams and 4000 lines for the most commplex part of puppy paint.
+#i didnt write a lot of the complex functions below. my head starts to melt after i add more than 10 arrays and 30 dicts 
+#thank you chudgbt and hopes and dreams and 4500 lines of code
+
+#ohhh man the network stuff at the bottom was such a pain to write lmao, go down there and try to understand how it works, i dare you :P
 
 var Mommy
 
@@ -117,6 +119,9 @@ var texture := {}
 
 var pixel_data_map := {}      # canvas_id -> Dictionary(pos->Color8) (non-rgb)
 var rgb_chalk_positions := {} # canvas_id -> Dictionary(pos->true)    (rgb membership)
+
+var vanilla_outbox := {}  # canvas_id -> Dictionary(pos -> int)
+var modded_outbox := {}   # canvas_id -> Dictionary(pos -> int)
 
 var pending_pixels := {}      # canvas_id -> Array [pos, pos, ...] (positions that changed)
 
@@ -259,7 +264,6 @@ func area_add_recipients(area_or_canvas_id: int, steam_ids: Array) -> void:
 	var req_id := int(area_or_canvas_id)
 	var area_id := get_area_id(req_id)
 
-	# If this is a single canvas that hasn't registered yet, defer by canvas_id.
 	if area_id == -1:
 		if !_pending_canvas_recipients.has(req_id):
 			_pending_canvas_recipients[req_id] = {}
@@ -345,11 +349,11 @@ const AREA_ID_START := 100000
 var _next_area_id := AREA_ID_START
 
 #tweak if desync occurs
-const MAX_PIXELS_PER_PACKET := 500  # safe chunk size for P2P
-export(int) var SEND_BUDGET_PER_FRAME := 500      # outgoing pixels per canvas per frame
-export(int) var REPAINT_BUDGET_PER_FRAME := 1000  # pixels to actually set_pixel per canvas per frame
-export(int) var UNDO_APPLY_BUDGET_PER_FRAME := 1000
-export(int) var ASYNC_ACTION_THRESHOLD := 1000
+const MAX_PIXELS_PER_PACKET := 400  # safe chunk size for P2P
+export(int) var SEND_BUDGET_PER_FRAME := 400      # outgoing pixels per canvas per frame
+export(int) var REPAINT_BUDGET_PER_FRAME := 800  # pixels to actually set_pixel per canvas per frame
+export(int) var UNDO_APPLY_BUDGET_PER_FRAME := 800
+export(int) var ASYNC_ACTION_THRESHOLD := 800
 
 
 var drawing_areas := {}   # area_id -> Array[{canvas_id, center}]
@@ -369,23 +373,20 @@ var _hover_area_id: int = -1
 func set_hover_area_id(area_id: int) -> void:
 	_hover_area_id = int(area_id)
 
-# ============================================================
+
 # Default-canvas circle bounds (0/1/2/3)
-# ============================================================
 
 const CIRCLE_CENTER := Vector2(99.5, 99.5) # dead center between 4 middle pixels
 const CIRCLE_RADIUS2_PX := {
-	0: 100.0 * 100.0, # id 0 -> 100px radius
-	1:  50.0 *  50.0, # id 1 -> 50px radius
-	2:  90.0 *  90.0, # id 2 -> 90px radius
-	3:  90.0 *  90.0  # id 3 -> 90px radius
+	0: 100.0 * 100.0,
+	1:  50.0 *  50.0,
+	2:  90.0 *  90.0, 
+	3:  90.0 *  90.0 
 }
 
 func _circle_active(canvas_id: int) -> bool:
-	# Only these ids have circles
 	if !CIRCLE_RADIUS2_PX.has(canvas_id):
 		return false
-	# Only single drawing spaces (not combined areas)
 	return get_area_id(canvas_id) == canvas_id and drawing_areas.get(canvas_id, []).size() == 1
 
 func canvas_pos_in_circle(canvas_id: int, canvas_pos: Vector2) -> bool:
@@ -407,13 +408,6 @@ const SPAWN_FILL   := Color8(255, 238, 218, 255) # chalk 0
 const SPAWN_BORDER := Color8(5, 11, 21, 255)     # chalk 1
 var _pending_canvas_seeds := {} # canvas_id -> {"thickness":int, "broadcast":bool}
 
-# ------------------------------------------------------------
-# PUBLIC: seed default "paper" into:
-# - shared base (pixel_data_map)  [networked]
-# - local Layer 1 (id=1)          [local only]
-# - My Strokes layer (id=0)       [local only]
-# NO UNDO/REDO
-# ------------------------------------------------------------
 func seed_area_surface(area_or_canvas_id: int, border_thickness := 2, broadcast := true) -> void:
 	var req_id := int(area_or_canvas_id)
 	var area_id := get_area_id(req_id)
@@ -451,12 +445,10 @@ func _seed_area_surface_now(area_id: int, thick: int, broadcast: bool) -> void:
 	# Ensure layers exist
 	_ensure_area_runtime(area_id)
 
-	# Grab layers to seed (My Strokes = 0, Layer 1 = 1)
 	var my_id := int(my_layer_id.get(area_id, 0))
 	var layer_my = _get_layer_area(area_id, my_id)
 	var layer_l1 = _get_layer_area(area_id, 1)
 
-	# For default-state seeding: clear their per-canvas maps (no undo)
 	if layer_my != null:
 		layer_my["pd_by_canvas"] = {}
 		layer_my["rgb_by_canvas"] = {}
@@ -471,16 +463,14 @@ func _seed_area_surface_now(area_id: int, thick: int, broadcast: bool) -> void:
 		if !_ensure_canvas(cid):
 			continue
 
-		# Your members store "center" (same meaning as area-space offset)
 		var center: Vector2 = mem.get("center", mem.get("offset", Vector2.ZERO))
 
-		# Shared base
+
 		var pd: Dictionary = pixel_data_map[cid]
 		var rgb: Dictionary = rgb_chalk_positions[cid]
 		pd.clear()
 		rgb.clear()
 
-		# Local layer maps for this canvas
 		var my_pd := {}
 		var l1_pd := {}
 
@@ -718,6 +708,10 @@ func register_canvas(canvas_id, canvas_node, canvas_image: Image, canvas_texture
 	conversion_busy[canvas_id] = false
 	incoming_int_pixels[canvas_id] = []
 	pending_pixels[canvas_id] = []
+		
+	vanilla_outbox[canvas_id] = {}
+	modded_outbox[canvas_id] = {}
+
 
 	vanilla_pixels_to_send[canvas_id] = []
 	modded_pixels_to_send[canvas_id] = []
@@ -1179,22 +1173,39 @@ func _process(_delta: float) -> void:
 		# ----------------------------
 		# Send network packets after render
 		# ----------------------------
-		if vanilla_pixels_to_send.has(id) and !vanilla_pixels_to_send[id].empty():
-			var take := min(SEND_BUDGET_PER_FRAME, vanilla_pixels_to_send[id].size())
+
+		var vbox2: Dictionary = vanilla_outbox.get(id, {})
+		if vbox2 != null and !vbox2.empty():
+			var take := min(SEND_BUDGET_PER_FRAME, vbox2.size())
+
+			# collect a small batch of keys without allocating vbox2.keys()
+			var batch_keys := []
+			batch_keys.resize(take)
+			var bi := 0
+			for p in vbox2:
+				batch_keys[bi] = p
+				bi += 1
+				if bi >= take:
+					break
 
 			var vanilla_outgoing := []
 			var modded_outgoing := []
 
-			# pop_back is O(1); order doesn't matter for pixels
-			for k in range(take):
-				vanilla_outgoing.append(vanilla_pixels_to_send[id].pop_back())
-				if modded_pixels_to_send.has(id) and !modded_pixels_to_send[id].empty():
-					modded_outgoing.append(modded_pixels_to_send[id].pop_back())
+			# drain those keys
+			for p in batch_keys:
+				vanilla_outgoing.append([p, vbox2[p]])
+				vbox2.erase(p)
+
+				if vanilla_compat:
+					var mbox2: Dictionary = modded_outbox[id]
+					modded_outgoing.append([p, mbox2.get(p, -1)])
+					mbox2.erase(p)
 
 			if !vanilla_compat or modded_outgoing.empty():
 				_send_canvas_update_packet(vanilla_outgoing, id)
 			else:
 				_send_friendly_canvas_update_packet(vanilla_outgoing, modded_outgoing, id)
+
 
 
 		# ----------------------------
@@ -1225,7 +1236,7 @@ func _process(_delta: float) -> void:
 					or !local_stroke_preview_changed.get(id, {}).empty()):
 					still_dirty = true
 
-		if vanilla_pixels_to_send.get(id, []).size() > 0:
+		if vanilla_outbox.get(id, {}).size() > 0:
 			still_dirty = true
 
 		if !still_dirty:
@@ -3316,7 +3327,160 @@ func publish_local_to_shared(area_or_canvas_id: int) -> void:
 
 	my_shared_stroke_history[area_id].append(action.duplicate(true))
 
+func restore_my_strokes_layer(area_or_canvas_id := -1) -> void:
+	var area_id := _resolve_area_id(int(area_or_canvas_id))
+	if area_id == -1:
+		return
+	_ensure_area_runtime(area_id)
 
+	if !my_shared_stroke_history.has(area_id):
+		return
+	var hist: Array = my_shared_stroke_history[area_id]
+	if hist.empty():
+		return
+
+	var my_id := int(my_layer_id.get(area_id, 0))
+	var my_layer = _get_layer_area(area_id, my_id)
+	if my_layer == null:
+		return
+
+	# Clear current contents
+	var pd_by: Dictionary = my_layer.get("pd_by_canvas", {})
+	var rgb_by: Dictionary = my_layer.get("rgb_by_canvas", {})
+	pd_by.clear()
+	rgb_by.clear()
+	my_layer["pd_by_canvas"] = pd_by
+	my_layer["rgb_by_canvas"] = rgb_by
+
+	# Re-apply history (final state wins)
+	for act in hist:
+		if typeof(act) != TYPE_DICTIONARY:
+			continue
+		var by_canvas: Dictionary = act.get("by_canvas", {})
+		for cid_raw in by_canvas.keys():
+			var cid := int(cid_raw)
+			var part: Dictionary = by_canvas[cid_raw]
+
+			var after_pd: Dictionary = part.get("after_pd", {})
+			var after_rgb: Dictionary = part.get("after_rgb", {})
+			var positions: Array = part.get("positions", [])
+
+			# Apply only declared positions
+			for p_raw in positions:
+				if typeof(p_raw) != TYPE_VECTOR2:
+					continue
+				var p := Vector2(int(p_raw.x), int(p_raw.y))
+				_apply_state_to_layer_area(my_layer, cid, p, after_pd, after_rgb)
+
+	# If My Strokes is currently visible (or solo mode is active), refresh the view.
+	var showing = local_view_enabled.get(area_id, false) and (bool(my_layer.get("visible", false)) or my_strokes_solo.get(area_id, false))
+	if showing:
+		_rebuild_local_composite_area(area_id)
+		_mark_full_repaint_area(area_id)
+
+func publish_my_strokes_to_shared(area_or_canvas_id := -1, restore_first := true) -> void:
+	var area_id := _resolve_area_id(int(area_or_canvas_id))
+	if area_id == -1:
+		return
+	_ensure_area_runtime(area_id)
+
+	# Safety: don't mix with in-progress previews
+	if area_stroke_active.get(area_id, false):
+		stroke_cancel_shared_area(area_id)
+	if local_area_stroke_active.get(area_id, false):
+		stroke_cancel_local_area(area_id)
+
+	if restore_first:
+		restore_my_strokes_layer(area_id)
+
+	var my_id = int(my_layer_id.get(area_id, 0))
+	var my_layer = _get_layer_area(area_id, my_id)
+	if my_layer == null:
+		return
+
+	var action := {
+		"type": "publish_my_strokes",
+		"area_id": area_id,
+		"by_canvas": {}
+	}
+
+	var members: Array = drawing_areas.get(area_id, [])
+	for mem in members:
+		var cid := int(mem.get("canvas_id", -1))
+		if cid == -1 or !_ensure_canvas(cid):
+			continue
+
+		var pd_by: Dictionary = my_layer.get("pd_by_canvas", {})
+		var rgb_by: Dictionary = my_layer.get("rgb_by_canvas", {})
+
+		var src_pd: Dictionary = pd_by.get(cid, {})
+		var src_rgb: Dictionary = rgb_by.get(cid, {})
+
+		# Positions affected = union of keys in My Strokes for this canvas
+		var pos_set := {}
+		for p in src_pd.keys():
+			pos_set[p] = true
+		for p in src_rgb.keys():
+			pos_set[p] = true
+
+		if pos_set.empty():
+			continue
+
+		# Shared BEFORE snapshot
+		var before_pd := {}
+		var before_rgb := {}
+		var base_pd: Dictionary = pixel_data_map[cid]
+		var base_rgb: Dictionary = rgb_chalk_positions[cid]
+		for p in pos_set:
+			if base_rgb.has(p):
+				before_rgb[p] = true
+			elif base_pd.has(p):
+				before_pd[p] = base_pd[p]
+
+		# My Strokes BEFORE snapshot (for safe undo semantics)
+		var my_before_pack := _snapshot_my_strokes_before(area_id, cid, pos_set)
+		var my_before_pd: Dictionary = my_before_pack["pd"]
+		var my_before_rgb: Dictionary = my_before_pack["rgb"]
+
+		# AFTER = what My Strokes currently contains
+		var after_pd: Dictionary = src_pd.duplicate(true)
+		var after_rgb: Dictionary = src_rgb.duplicate(true)
+
+		# Apply to shared
+		for p in pos_set:
+			_apply_state_to_shared(cid, p, after_pd, after_rgb)
+			pending_pixels[cid].append(p)
+
+		# Keep My Strokes consistent (usually no-op, but keeps behavior uniform)
+		_apply_to_my_strokes_area(area_id, cid, pos_set, after_pd, after_rgb)
+
+		# Record action (undoable)
+		action["by_canvas"][cid] = {
+			"positions": pos_set.keys(),
+			"before_pd": before_pd,
+			"before_rgb": before_rgb,
+			"after_pd": after_pd,
+			"after_rgb": after_rgb,
+			"my_before_pd": my_before_pd,
+			"my_before_rgb": my_before_rgb
+		}
+
+		# Network it
+		_queue_send_states(cid, pos_set, after_pd, after_rgb)
+		_mark_dirty(cid)
+
+	if (action["by_canvas"] as Dictionary).empty():
+		return
+
+	_touch_shared_area(area_id)
+
+	shared_undo_area[area_id].append(action)
+	if shared_undo_area[area_id].size() > MAX_ACTIONS:
+		shared_undo_area[area_id].pop_front()
+	shared_redo_area[area_id].clear()
+
+	# Optional: keep history (so restore continues to reflect publish operations)
+	my_shared_stroke_history[area_id].append(action.duplicate(true))
 
 # ------------------------
 # Existing “immediate” APIs (kept for compatibility)
@@ -3517,8 +3681,8 @@ func _best_vanilla_id(col8: Color) -> int:
 # ------------------------
 
 func _queue_send_states(canvas_id, pos_set: Dictionary, st_pd: Dictionary, st_rgb: Dictionary) -> void:
-	var vanilla := []
-	var modded := []
+	var vbox: Dictionary = vanilla_outbox[canvas_id]
+	var mbox: Dictionary = modded_outbox[canvas_id]
 
 	for pos in pos_set:
 		var col_int := -1
@@ -3539,16 +3703,13 @@ func _queue_send_states(canvas_id, pos_set: Dictionary, st_pd: Dictionary, st_rg
 			col_int = -1
 			vanilla_id = -1
 
-		modded.append([pos, col_int])
-		vanilla.append([pos, vanilla_id])
-
-	if vanilla_compat:
-		vanilla_pixels_to_send[canvas_id] += vanilla
-		modded_pixels_to_send[canvas_id] += modded
-	else:
-		vanilla_pixels_to_send[canvas_id] += modded
+		# COALESCE: keep only latest value per pixel
+		vbox[pos] = vanilla_id
+		if vanilla_compat:
+			mbox[pos] = col_int
 
 	_mark_dirty(canvas_id)
+
 
 
 func _queue_send_from_current_shared(canvas_id, pos_set: Dictionary) -> void:
@@ -3702,19 +3863,6 @@ func _bucket_collect_area_pixels(area_id: int, area_pos: Vector2, fill_v) -> Arr
 			visited[n4] = true
 			stack.append(n4)
 
-
-		if !visited.has(n1):
-			visited[n1] = true
-			stack.append(n1)
-		if !visited.has(n2):
-			visited[n2] = true
-			stack.append(n2)
-		if !visited.has(n3):
-			visited[n3] = true
-			stack.append(n3)
-		if !visited.has(n4):
-			visited[n4] = true
-			stack.append(n4)
 
 	return out
 
@@ -4136,11 +4284,9 @@ func _send_friendly_canvas_update_packet(vanilla_pixels, modded_pixels, canvas_i
 	if Mommy.hosted_server and host_in_recipients:
 		do_delay = true
 
-	# ------------------------------------------------------------
-	# DELAY
-	# ------------------------------------------------------------
+	# DELAY (because for some reason hosted servers send chalk packets out a second time after recieving them lmaoo
 	if do_delay:
-		# Send ALL chunks to HOST immediately (MODDED ONLY).
+		# Send ALL chunks to HOST immediately
 		if host_id != my_id:
 			var i := 0
 			while i < total:
@@ -4157,7 +4303,6 @@ func _send_friendly_canvas_update_packet(vanilla_pixels, modded_pixels, canvas_i
 				)
 				i = end
 
-		# Build "everyone else" list (excluding host and self)
 		var others := []
 		if use_lobby:
 			for sid2 in lobby_ids:
@@ -4176,7 +4321,7 @@ func _send_friendly_canvas_update_packet(vanilla_pixels, modded_pixels, canvas_i
 					continue
 				others.append(s3)
 
-		# Send to everyone else after 1 second (non-blocking)
+		# Send to everyone else after 1 second
 		if others.size() > 0:
 			call_deferred(
 				"_send_friendly_canvas_update_packet_after_delay",
@@ -4188,9 +4333,7 @@ func _send_friendly_canvas_update_packet(vanilla_pixels, modded_pixels, canvas_i
 
 		return
 
-	# ------------------------------------------------------------
 	# NO-DELAY
-	# ------------------------------------------------------------
 	var i2 := 0
 	while i2 < total:
 		var end2 := min(i2 + MAX_PIXELS_PER_PACKET, total)
@@ -4313,7 +4456,6 @@ func _send_chalk_pixel_data_chunked(pixel_data: Array, canvas_id: int, recipient
 
 		i = end
 
-		# Budget: spread chunks across frames
 		yield(get_tree(), "idle_frame")
 
 

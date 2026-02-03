@@ -1,10 +1,10 @@
-# todo: stop the paintnode in the player.gd to save processing time
+# todo: stop the paintnode in the player.gd to save processing time - nevermind thats dumb we need it
 # get transform origin of each node in replacementtilemps
-# have paint_emulate script that will do the cam raycast thing at every delta, and emulate how we paint, taking rot and other colliders into account.|
+# have paint_emulate script that will do the cam raycast thing at every delta, and emulate how ppl paint, taking rot and other colliders into account.|
 # make it able to emit a signal hover and signal m1down with: canvasid, vec2pos as parameters
 # make default paint behavior able to be toggled!
 
-# then we worry about how to:
+# then worry about how to:
 # save both canvas states (only one if not vanilla compatable) in dictionaries
 # figure out undo / redo tracking nightmare
 # figure out where to store said dictionaries (probably not inside the very expendable / deletable nodes themselves. art data is precious, of course.
@@ -12,11 +12,7 @@
 # steal canvas spawning from easel and whatnot
 # mess with stamps
 # add chalks chalk names and associated colors
-# make the threads stick around, maybe make that worker pool we were talking about.
 extends Area
-# this script
-#  - puts this Area on the canvas layer
-#  - converts a world hit position into (0..pixel_w-1, 0..pixel_h-1)
 # DrawManager does the raycast once per frame.
 
 export(int) var canvas_layer_bit := 19
@@ -29,12 +25,10 @@ onready var _cs := get_node_or_null("CollisionShape")
 func _ready():
 	monitorable = true
 
-	# Put ONLY on our canvas bit
 	for i in range(20):
 		set_collision_layer_bit(i, false)
 	set_collision_layer_bit(canvas_layer_bit, true)
 
-	# We don't need to detect anything by mask
 	set_collision_mask(0)
 
 func world_to_pixel_info(world_pos: Vector3) -> Dictionary:
@@ -52,10 +46,8 @@ func world_to_pixel_info(world_pos: Vector3) -> Dictionary:
 	var box = _cs.shape
 	var e: Vector3 = box.extents
 
-	# CollisionShape-local space handles offsets/rotations correctly
 	var local_cs: Vector3 = _cs.to_local(world_pos)
 
-	# thickness axis is the smallest extent; other two are the drawable plane
 	var thickness_axis := _min_axis(e)
 	var u_axis := 0
 	var v_axis := 1
@@ -95,7 +87,6 @@ func world_to_pixel_info(world_pos: Vector3) -> Dictionary:
 	}
 
 func _get_canvas_id() -> int:
-	# CanvasArea -> MeshInstance -> chalk_canvas (root)
 	var root := get_parent()
 	if root != null:
 		root = root.get_parent()
@@ -103,7 +94,6 @@ func _get_canvas_id() -> int:
 	if root != null:
 		var tm = root.get_node_or_null("Viewport/TileMap")
 		if tm != null:
-			# TileMapReplacement sets canvas_id already
 			var v = tm.get("canvas_id")
 			if typeof(v) == TYPE_INT:
 				return int(v)

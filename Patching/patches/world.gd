@@ -10,10 +10,8 @@ const ACTOR_BANK = {
 	"metal_spawn": [preload("res://Scenes/Entities/MetalSpawn/metal_spawn.tscn"), true, 10], 
 	"ambient_bird": [preload("res://Scenes/Entities/AmbientEnts/bird.tscn"), true, 24], 
 	"void_portal": [preload("res://Scenes/Entities/VoidPortal/void_portal.tscn"), true, 2], 
-	
-	
 	"picnic": [preload("res://Scenes/Entities/Props/prop_picnic.tscn"), false, 1], 
-	"canvas": [preload("res://mods/PurplePuppy-PuppyPaint/CanvasSceneOverrides/replacement_prop_canvas.tscn"), false, 1], #"canvas": [preload("res://Scenes/Entities/Props/prop_canvas.tscn"), false, 1],
+	"canvas": [preload("res://Scenes/Entities/Props/prop_canvas.tscn"), false, 1],
 	"bush": [preload("res://Scenes/Entities/Props/prop_bush.tscn"), false, 1], 
 	"rock": [preload("res://Scenes/Entities/Props/prop_rock.tscn"), false, 1], 
 	"fish_trap": [preload("res://Scenes/Entities/Props/prop_fish_trap.tscn"), false, 1], 
@@ -35,6 +33,7 @@ const ACTOR_BANK = {
 }
 
 export  var backdrop = false
+
 
 var active_zone = ""
 var active_zone_owner = - 1
@@ -140,8 +139,10 @@ func _instance_actor(dict, network_sender = - 1):
 	
 	var BANK_DATA = ACTOR_BANK[actor_type]
 	#patch start
-	
-	
+	if actor_type == "canvas": 
+		var Mommy = get_tree().get_nodes_in_group("Mommy")[0] 
+		BANK_DATA[0] = Mommy.replacement_prop_canvas
+	#resort to this for canvas ooverriide
 	
 	#patch end
 	var host_only = BANK_DATA[1]

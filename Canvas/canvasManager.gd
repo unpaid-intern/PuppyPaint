@@ -28,17 +28,15 @@ onready var _OptionsMenu = get_node_or_null("/root/OptionsMenu")
 
 var ChangeManager
 
-# ============================================================
-# Custom canvas spawn state (NEW)
-# ============================================================
+#canvas spawn state
 
 const MAX_CUSTOM_CANVASES := 2
 const RESERVED_CANVAS_IDS := [0, 1, 2, 3]
 
-# world-space lift so it doesn't Z-fight ground
+# world-space lift
 export(float) var ground_lift := 0.02
 
-# world spacing for 2-canvas setups (edge-to-edge goal; tweak later)
+# world spacing for 2-canvas setups
 export(float) var combined_world_spacing := (20.0 - 0.001) #to get rid of the centerline
 
 # area-space offsets for ChangeManager.create_drawing_area
@@ -127,7 +125,6 @@ func remove_children():
 	replacement_roots.clear()
 	load_in_data.clear()
 	ChangeManager.reset_all_drawing_spaces()
-	# NEW: reset custom tracking too
 	_spawned_canvas_ids.clear()
 	_spawned_area_ids.clear()
 	_canvas_actor_nodes.clear()
@@ -140,9 +137,7 @@ func remove_children():
 	var current_zone = "main_zone"
 
 
-# ============================================================
 # Sensors
-# ============================================================
 
 func _gety(pos):
 	if ray_detector:
@@ -216,16 +211,11 @@ func update_dynamic_nodes():
 	if PlayerData.player_saved_zone:
 		current_zone = PlayerData.player_saved_zone
 	
-	if (current_zone == "island_big_zone") or (current_zone == "island_med_zone") or (current_zone == "island_tiny_zone"): #dude wtf?? private islands should fuck off...
+	if (current_zone == "island_big_zone") or (current_zone == "island_med_zone") or (current_zone == "island_tiny_zone"): #dude wtf?? private islands should fuck off... why does this work
 		current_zone_owner = lp.current_zone_owner
 	else:
 		current_zone_owner = -1
 	return true
-
-
-# ============================================================
-# NEW: Public spawn API (for Daddy debug keys)
-# ============================================================
 
 func spawn_single_at_mouse() -> Dictionary:
 	if !update_dynamic_nodes():
@@ -250,7 +240,6 @@ func spawn_single_at_mouse() -> Dictionary:
 		_dbg("spawn_single_at_mouse: failed to spawn actor")
 		return {}
 
-	#var actor = _wait_for_actor_node(cid, actor_wait_frames)
 	var actor = _find_actor_node(cid)
 	if actor == null:
 		_dbg("spawn_single_at_mouse: actor node not found (cid=" + str(cid) + ")")
@@ -266,7 +255,7 @@ func spawn_single_at_mouse() -> Dictionary:
 
 	if area_id != -1 and !_spawned_area_ids.has(area_id):
 		_spawned_area_ids.append(area_id)
-
+	
 	_register_movable_single(area_id, cid, actor)
 	
 	if Mommy.hosted_server:
@@ -277,7 +266,7 @@ func spawn_single_at_mouse() -> Dictionary:
 		ChangeManager.area_set_recipients(area_id, id_list)
 	
 	ChangeManager.seed_area_surface(cid, 1, true)
-	
+	Daddy.notify_spawn_canvas()
 	return {
 		"kind": "single",
 		"canvas_id": cid,
@@ -293,10 +282,6 @@ func spawn_double_horizontal_at_mouse() -> Dictionary:
 func spawn_double_vertical_at_mouse() -> Dictionary:
 	return _spawn_double_at_mouse(CombinedOrientation.VERTICAL)
 
-
-# ============================================================
-# NEW: Public delete API
-# ============================================================
 
 func clear_all_spawned() -> int:
 	if !update_dynamic_nodes():
@@ -337,10 +322,6 @@ func debug_spawn_status() -> Dictionary:
 		"zone": current_zone
 	}
 
-
-# ============================================================
-# NEW: Internal spawn helpers
-# ============================================================
 
 func _spawn_double_at_mouse(orientation: int) -> Dictionary:
 	if !update_dynamic_nodes():
@@ -392,7 +373,7 @@ func _spawn_double_at_mouse(orientation: int) -> Dictionary:
 	_spawned_canvas_ids.append(cid1)
 	_spawned_canvas_ids.append(cid2)
 
-	# Create combined drawing area with ±100 offsets as requested
+	# Create combined drawing area with ±100 offsets
 	var area_id := -1
 
 	var members := []
@@ -420,7 +401,7 @@ func _spawn_double_at_mouse(orientation: int) -> Dictionary:
 			ChangeManager.area_set_recipients(area_id, id_list)
 		
 		ChangeManager.seed_area_surface(area_id, 1, true)
-
+		Daddy.notify_spawn_canvas()
 
 	return {
 		"kind": "double",
@@ -442,9 +423,8 @@ func _get_spawn_center_pos() -> Vector3:
 
 func _compute_double_positions(center: Vector3, orientation: int, spacing: float) -> Dictionary:
 	update_dynamic_nodes()
-	# Matches your old mod:
-	# - VERTICAL: separate along camera forward/back on XZ plane
-	# - HORIZONTAL: separate along camera right/left
+#VERTICAL: separate along camera forward/back on XZ plane
+#HORIZONTAL: separate along camera right/left
 	var yaw := 0.0
 	if cam:
 		yaw = cam.global_transform.basis.get_euler().y
@@ -595,6 +575,82 @@ func is_custom_area(area_id: int) -> bool:
 		return true
 
 	return false
+
+
+func remove_current_drawing_space() -> bool:
+	if Daddy == null:
+		return false
+
+	var area_id := -1
+	if Daddy.get("last_drawing_area") != null:
+		area_id = int(Daddy.last_drawing_area)
+	elif Daddy.get("active_drawing_area") != null:
+		area_id = int(Daddy.active_drawing_area)
+
+	if area_id == -1:
+		return false
+
+	return remove_single_drawing_space(area_id)
+
+# ============================================================
+# NEW: Remove a single drawing space (area_id OR canvas_id)
+# ============================================================
+
+func remove_single_drawing_space(id: int) -> bool:
+	# Accepts either:
+	# - area_id (combined areas), OR
+	# - canvas_id (single canvas areas OR one member of a combined area)
+	# Returns true if something was removed.
+
+	if !update_dynamic_nodes():
+		_dbg("remove_single_drawing_space: dynamic nodes missing")
+		return false
+
+	var target_id := int(id)
+	if target_id == -1:
+		return false
+
+	# Resolve to an area_id if this id is actually a canvas_id inside a combined area
+	var resolved_area_id := target_id
+
+	# If it's not a known area, try to find an area that contains this canvas id
+	if !_movable_areas.has(resolved_area_id):
+		for area_id in _movable_areas.keys():
+			var a: Dictionary = _movable_areas[area_id]
+			var cids: Array = a.get("canvas_ids", [])
+			for cid in cids:
+				if int(cid) == target_id:
+					resolved_area_id = int(area_id)
+					break
+			if resolved_area_id != target_id:
+				break
+
+	# Only allow removing spaces we spawned/track (prevents nuking base game canvases)
+	# - single-canvas custom areas use area_id == canvas_id (so check both lists)
+	var is_custom := false
+	if _spawned_area_ids.has(resolved_area_id) or _spawned_canvas_ids.has(resolved_area_id):
+		is_custom = true
+	else:
+		# Also allow if resolved_area_id exists in _movable_areas AND any of its canvases are ours
+		if _movable_areas.has(resolved_area_id):
+			var a2: Dictionary = _movable_areas[resolved_area_id]
+			var cids2: Array = a2.get("canvas_ids", [])
+			for cid2 in cids2:
+				if _spawned_canvas_ids.has(int(cid2)):
+					is_custom = true
+					break
+
+	if !is_custom:
+		_dbg("remove_single_drawing_space: id not recognized as custom (" + str(id) + ")")
+		return false
+
+	# This does:
+	# - ChangeManager.wipe_drawing_space(area_id)
+	# - wipe actor(s) for canvases in that space
+	# - clear replacement + bookkeeping vars
+	remove_drawing_space(resolved_area_id)
+	return true
+
 
 # ============================================================
 # MOVEMENT API (NEW) — callable + test harness support
@@ -848,53 +904,55 @@ func _input(event):
 	if lp and lp.busy:
 		return
 
-	# Toggle movement with P
-	if event.scancode == KEY_P and event.pressed and !event.echo:
-		move_set_enabled(!move_input_enabled)
-		if _PlayerData:
-			_PlayerData._send_notification("Canvas Move " + ("UNLOCKED" if move_input_enabled else "LOCKED"), 0)
-		return
-
-
-	# Shift = fast
-	if event.scancode == KEY_SHIFT:
-		move_set_fast(event.pressed)
-		return
-
-	# Arrow keys -> yaw/pitch axes
+	# Arrow keys -> yaw/pitch axes (always works, shift not required)
 	if event.scancode in [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]:
 		if event.pressed:
 			match event.scancode:
-				KEY_LEFT:  move_set_yaw_axis(-1)
-				KEY_RIGHT: move_set_yaw_axis(1)
-				KEY_UP:    move_set_pitch_axis(-1)
-				KEY_DOWN:  move_set_pitch_axis(1)
+				KEY_LEFT:  move_set_yaw_axis(-1.2)   # slightly faster
+				KEY_RIGHT: move_set_yaw_axis(1.2)
+				KEY_UP:    move_set_pitch_axis(-1.2)
+				KEY_DOWN:  move_set_pitch_axis(1.2)
 		else:
 			match event.scancode:
 				KEY_LEFT, KEY_RIGHT: move_set_yaw_axis(0)
 				KEY_UP, KEY_DOWN:    move_set_pitch_axis(0)
 		return
 
-	# I/K forward/back, J/L left/right
+	# Shift now acts ONLY as a "translation modifier" (no toggling, no fast mode)
+	if event.scancode == KEY_SHIFT:
+		# When shift is released, immediately stop translation axes so they can't stick
+		if !event.pressed:
+			move_set_forward_axis(0)
+			move_set_right_axis(0)
+			move_set_up_axis(0)
+		return
+
+	var shift_down := Input.is_key_pressed(KEY_SHIFT)
+
+	# I/K forward/back, J/L left/right (translation requires shift)
 	if event.scancode in [KEY_I, KEY_K, KEY_J, KEY_L]:
 		if event.pressed:
+			if !shift_down:
+				return
 			match event.scancode:
-				KEY_I: move_set_forward_axis(1)
-				KEY_K: move_set_forward_axis(-1)
-				KEY_J: move_set_right_axis(-1)
-				KEY_L: move_set_right_axis(1)
+				KEY_I: move_set_forward_axis(1.15)   # slightly faster
+				KEY_K: move_set_forward_axis(-1.15)
+				KEY_J: move_set_right_axis(-1.15)
+				KEY_L: move_set_right_axis(1.15)
 		else:
 			match event.scancode:
 				KEY_I, KEY_K: move_set_forward_axis(0)
 				KEY_J, KEY_L: move_set_right_axis(0)
 		return
 
-	# U/O up/down (same half-step style you used)
+	# U/O up/down (same half-step style you used) (translation requires shift)
 	if event.scancode in [KEY_U, KEY_O]:
 		if event.pressed:
+			if !shift_down:
+				return
 			match event.scancode:
-				KEY_U: move_set_up_axis(-0.5)
-				KEY_O: move_set_up_axis(0.5)
+				KEY_U: move_set_up_axis(-0.65)       # slightly faster than 0.5
+				KEY_O: move_set_up_axis(0.65)
 		else:
 			move_set_up_axis(0)
 		return

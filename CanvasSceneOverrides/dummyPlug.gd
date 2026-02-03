@@ -28,11 +28,10 @@ func _ready():
 	notifier.connect("screen_exited",  self, "_on_screen_exited")
 	OptionsMenu.connect("_options_update", self, "_options_update")
 
-	# Apply initial options state once at boot
 	_options_update()
 
 
-func set_vars(size, id): # only used for the four default canvases around the map
+func set_vars(size, id):
 	canvas_size = size
 	canvas_id = id
 
@@ -41,23 +40,22 @@ func set_vars(size, id): # only used for the four default canvases around the ma
 	tm.canvas_size = canvas_size
 	tm.default_canvas = true
 
-	# Ensure the tilemap registers now that id is valid
 	tm.ensure_registered()
 
-	# Apply current visibility AFTER registration
 	_apply_visibility(visible)
 
 
 func _on_screen_entered():
+	ChangeManager.set_canvas_visible(canvas_id, true)
 	_apply_visibility(true)
 
 
 func _on_screen_exited():
+	ChangeManager.set_canvas_visible(canvas_id, false)
 	_apply_visibility(false)
 
 
 func _options_update():
-	# If chalk is disabled, canvases should be hidden.
 	var v = not OptionsMenu.chalk_disabled
 	_apply_visibility(v)
 
@@ -65,9 +63,7 @@ func _options_update():
 func _apply_visibility(v: bool) -> void:
 	visible = v
 
-	# keep the node var consistent (other code reads it)
 	$Viewport/TileMap.isvisible = v
 
-	# source-of-truth: tell ChangeManager directly
 	if ChangeManager != null and canvas_id != -1:
 		ChangeManager.set_canvas_visible(canvas_id, v)
