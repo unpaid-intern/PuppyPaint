@@ -190,19 +190,23 @@ func _get_mouse_pos_in_camera_viewport(vp: Viewport) -> Vector2:
 	var dst_vis := vp.get_visible_rect()
 	var dst_size := dst_vis.size
 
+	# Root viewport (what the window mouse is actually relative to)
 	var root := get_tree().root
 	var src_vis := root.get_visible_rect()
 
-
+	# IMPORTANT: subtract src_vis.position to account for letterboxing / stretch offsets
 	var mp_src := root.get_mouse_position() - src_vis.position
 
+	# Scale into the camera viewport's coordinate space
 	if src_vis.size.x > 0.0 and src_vis.size.y > 0.0:
 		mp_src.x = mp_src.x * (dst_size.x / src_vis.size.x)
 		mp_src.y = mp_src.y * (dst_size.y / src_vis.size.y)
 
+	# Clamp to camera viewport bounds
 	mp_src.x = clamp(mp_src.x, 0.0, dst_size.x - 0.001)
 	mp_src.y = clamp(mp_src.y, 0.0, dst_size.y - 0.001)
 	return mp_src
+
 
 
 func _get_canvas_id(canvas_area, info) -> int:
