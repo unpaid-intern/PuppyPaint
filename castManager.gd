@@ -186,19 +186,24 @@ func _try_get_camera_and_player() -> void:
 		_exclude.append(_player)
 		_cam = _player.find_node("Camera", true, false)
 
-func _get_mouse_pos_in_camera_viewport(vp) -> Vector2:
-	var vp_size = vp.get_visible_rect().size
-	var mp := Vector2()
+func _get_mouse_pos_in_camera_viewport(vp: Viewport) -> Vector2:
+	var dst_vis := vp.get_visible_rect()
+	var dst_size := dst_vis.size
 
-	if use_vanilla_mouse and _world_viewport != null and is_instance_valid(_world_viewport) and Globals.pixelize_amount != 0:
-		mp = _world_viewport.get_mouse_position() / Globals.pixelize_amount
-		vp_size = vp_size / Globals.pixelize_amount
-	else:
-		mp = vp.get_mouse_position()
+	var root := get_tree().root
+	var src_vis := root.get_visible_rect()
 
-	mp.x = clamp(mp.x, 0.0, vp_size.x)
-	mp.y = clamp(mp.y, 0.0, vp_size.y)
-	return mp
+
+	var mp_src := root.get_mouse_position() - src_vis.position
+
+	if src_vis.size.x > 0.0 and src_vis.size.y > 0.0:
+		mp_src.x = mp_src.x * (dst_size.x / src_vis.size.x)
+		mp_src.y = mp_src.y * (dst_size.y / src_vis.size.y)
+
+	mp_src.x = clamp(mp_src.x, 0.0, dst_size.x - 0.001)
+	mp_src.y = clamp(mp_src.y, 0.0, dst_size.y - 0.001)
+	return mp_src
+
 
 func _get_canvas_id(canvas_area, info) -> int:
 	var v = canvas_area.get("canvas_id")

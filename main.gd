@@ -271,6 +271,7 @@ func _add_user(steam_id):
 	print("[HAS EASELAPI]  → keeping track of mod user: ", name)
 
 func easel_user_update(steam_id):
+	yield(get_tree().create_timer(0.5), "timeout")
 	steam_id = int(steam_id)
 	if steam_id in mod_user_id_array:
 		var name = Steam.getFriendPersonaName(steam_id)
