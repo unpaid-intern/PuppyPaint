@@ -28,7 +28,7 @@
 extends Node
 
 var dev_privileges = false #true for trusted people, speeds up releases.
-var editor = true
+var editor = false
 
 var KeybindsAPI #ty bb wolf <3
 
