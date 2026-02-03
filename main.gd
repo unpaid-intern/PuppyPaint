@@ -322,7 +322,7 @@ func remove_children():
 	hosted_server = null
 	$CanvasManager.remove_children()
 	for child in get_children():
-		if child.name != "CanvasManager" && child.name != "RainbowManager" && child.name != "CastManager" && child.name != "ChangeManager" && child.name != "NetworkManager": #practical? - yes. lets make it longer - 6 month later me
+		if child.name != "CanvasManager" && child.name != "RainbowManager" && child.name != "CastManager" && child.name != "ChangeManager": #practical? - yes. lets make it longer - 6 month later me
 			child.queue_free()
 	has_children = false
 	
