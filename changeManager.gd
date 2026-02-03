@@ -2,7 +2,6 @@ extends Node
 class_name ChangeManager
 
 #i didnt write a lot of the complex functions below. my head starts to melt after i add more than 10 arrays and 30 dicts 
-#thank you chudgbt and hopes and dreams and 4500 lines of code
 
 #ohhh man the network stuff at the bottom was such a pain to write lmao, go down there and try to understand how it works, i dare you :P
 
