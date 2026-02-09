@@ -3585,15 +3585,26 @@ func get_rgba_at(pos: Vector2, canvas_id):
 func unpack_color8(col_int: int) -> Color:
 	if col_int < 0:
 		return Color8(0, 0, 0, 0)
-	if color_map.has(col_int):
-		return color_map[col_int]
+
 	if col_int == 5:
 		return rgb_update_color_yay
-	var raw = col_int - SAFE_OFFSET
-	var r = int(round((float((raw >> 10) & 0x1F) * 255.0) / 31.0))
-	var g = int(round((float((raw >> 5) & 0x1F) * 255.0) / 31.0))
-	var b = int(round((float(raw & 0x1F) * 255.0) / 31.0))
+
+	if color_map.has(col_int):
+		return color_map[col_int]
+
+	var raw := col_int - SAFE_OFFSET
+	var denom := float(COLOR_LEVELS - 1)
+
+	var r_lvl := int((raw >> (COLOR_BITS * 2)) & COLOR_MASK)
+	var g_lvl := int((raw >> COLOR_BITS) & COLOR_MASK)
+	var b_lvl := int(raw & COLOR_MASK)
+
+	var r := int(round(float(r_lvl) * 255.0 / denom))
+	var g := int(round(float(g_lvl) * 255.0 / denom))
+	var b := int(round(float(b_lvl) * 255.0 / denom))
+
 	return Color8(r, g, b, 255)
+
 
 
 func pack_color8(col8: Color) -> int:
@@ -4204,6 +4215,156 @@ func wipe_drawing_space(area_id: int) -> void:
 					var mm = get(map_name)
 					if typeof(mm) == TYPE_DICTIONARY and mm.get(cid, null) == area_id:
 						mm.erase(cid)
+
+
+#file save
+
+const AREA_TEXT_MAGIC := "AREA_TXT_V1"
+
+func _ensure_parent_dir_for_file(abs_path: String) -> int:
+	var dir_path := abs_path.get_base_dir()
+	if dir_path == "" or dir_path == ".":
+		return OK
+
+	var d := Directory.new()
+	if d.dir_exists(dir_path):
+		return OK
+	return d.make_dir_recursive(dir_path)
+
+
+func _line_tokens(line: String):
+	line = line.strip_edges()
+	line = line.replace(",", " ")
+	return line.split(" ", false)
+
+
+func save_visible_area_to_path(area_or_canvas_id := -1, abs_path := "") -> int:
+	var area_id := _resolve_area_id(int(area_or_canvas_id))
+	if area_id == -1:
+		return ERR_DOES_NOT_EXIST
+	if abs_path == "":
+		return ERR_INVALID_PARAMETER
+
+	var mk := _ensure_parent_dir_for_file(abs_path)
+	if mk != OK:
+		return mk
+
+	var f := File.new()
+	var err := f.open(abs_path, File.WRITE)
+	if err != OK:
+		return err
+
+	f.store_line(AREA_TEXT_MAGIC)
+	f.store_line("# Each line: ax ay v")
+	f.store_line("# v = 5 for rainbow, else packed int from pack_color8().")
+
+	_ensure_area_runtime(area_id)
+	var members: Array = drawing_areas.get(area_id, [])
+	if members.empty():
+		f.close()
+		return OK
+
+	for mem in members:
+		var cid := int(mem.get("canvas_id", -1))
+		if cid == -1 or !_ensure_canvas(cid):
+			continue
+
+		var center: Vector2 = mem.get("center", mem.get("offset", Vector2.ZERO))
+		var ax0 := int(center.x - CANVAS_HALF.x)
+		var ay0 := int(center.y - CANVAS_HALF.y)
+
+		for y in range(CANVAS_H):
+			for x in range(CANVAS_W):
+				var pos := Vector2(x, y)
+
+				var col: Color = _final_color_at(cid, area_id, pos)
+				if int(col.a8) == 0:
+					continue
+
+				var is_rgb := _visible_is_rgb_at(cid, area_id, pos)
+				var v := 5 if is_rgb else pack_color8(Color8(col.r8, col.g8, col.b8, col.a8))
+
+				var ax := ax0 + x
+				var ay := ay0 + y
+				f.store_line(str(ax) + " " + str(ay) + " " + str(v))
+
+	f.close()
+	return OK
+
+
+func save_visible_area_to_desktop(area_or_canvas_id := -1, filename := "my_area.txt") -> int:
+	var desktop := OS.get_system_dir(OS.SYSTEM_DIR_DESKTOP)
+
+	var abs_path := desktop.plus_file(filename)
+	return save_visible_area_to_path(area_or_canvas_id, abs_path)
+
+
+func save_visible_area_to_documents(area_or_canvas_id := -1, filename := "my_area.txt") -> int:
+	var docs := OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS)
+	var abs_path := docs.plus_file(filename)
+	return save_visible_area_to_path(area_or_canvas_id, abs_path)
+
+func load_area_from_path(area_or_canvas_id := -1, abs_path := "", wipe_first := true) -> int:
+	var area_id := _resolve_area_id(int(area_or_canvas_id))
+	if area_id == -1:
+		return ERR_DOES_NOT_EXIST
+	if abs_path == "":
+		return ERR_INVALID_PARAMETER
+
+	var f := File.new()
+	var err := f.open(abs_path, File.READ)
+	if err != OK:
+		return err
+
+	_ensure_area_runtime(area_id)
+
+	if wipe_first:
+		shared_wipe_drawing_area(area_id)
+
+	var edits := []
+	edits.resize(0)
+
+	var first_line := ""
+	if !f.eof_reached():
+		first_line = f.get_line().strip_edges()
+
+	if first_line != AREA_TEXT_MAGIC and first_line != "":
+		if !first_line.begins_with("#"):
+			var t0 = _line_tokens(first_line)
+			if t0.size() >= 3:
+				var ax0 := int(t0[0])
+				var ay0 := int(t0[1])
+				var v0 := int(t0[2])
+				edits.append([Vector2(ax0, ay0), v0])
+
+	while !f.eof_reached():
+		var line := f.get_line().strip_edges()
+		if line == "" or line.begins_with("#"):
+			continue
+		var t = _line_tokens(line)
+		if t.size() < 3:
+			continue
+
+		var ax := int(t[0])
+		var ay := int(t[1])
+		var v := int(t[2])
+
+		if area_hit(area_id, Vector2(ax, ay)).empty():
+			continue
+
+		edits.append([Vector2(ax, ay), v])
+
+	f.close()
+
+	if edits.empty():
+		return OK
+
+	# Apply as one undoable shared action
+	stroke_begin_shared_area(area_id)
+	_stroke_add_shared_area_chunked(edits, area_id, 1024)
+	stroke_commit_shared_area(area_id)
+
+	return OK
 
 # ------------------------
 # Networking

@@ -172,8 +172,12 @@ func notify_spawn_canvas():
 	var color_html := _get_my_chat_color_html()
 	Network._send_message("%u created a drawing area!", color_html, false)
 
-	
 func _eraser_select():
+	
+#	ChangeManager.save_visible_area_to_path(active_drawing_area, "file path")
+#	ChangeManager.load_area_from_path(active_drawing_area, "file path", true)
+#	return
+	
 	var erase_col: Color = color_map.get(-1, Color8(0, 0, 0, 0))
 	if chalk_color_override != erase_col:
 		_PlayerData._send_notification("Eraser Selected", 0)
